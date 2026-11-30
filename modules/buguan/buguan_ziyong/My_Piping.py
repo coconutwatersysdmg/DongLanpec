@@ -1540,6 +1540,22 @@ def nonbaffle_removed_centers(height_0_180, height_90_270, Di, do, centers):
 # TODO 此处初始化
 
 
+class _TubeCountDisplayItem(QTableWidgetItem):
+    """右侧管孔数量表专用表项：只把显示文本上下对调。
+
+    图形界面坐标系 y 轴向下为正，按 y 分组得到的 up/down 与肉眼看到的上下相反。
+    这里仅交换界面显示值；item.text() 仍返回原始统计值，
+    因此保存、计算等其它逻辑完全不受影响。
+    """
+
+    def __init__(self, display_value, original_value):
+        super().__init__(str(display_value))
+        self._original_text = str(original_value)
+
+    def text(self):
+        return self._original_text
+
+
 class TubeLayoutEditor(QMainWindow):
     # 行/列分组容差(mm)：坐标差绝对值≤此值视为同一行/列（与 group_centers_by_x/y 注释一致）
     AXIS_GROUP_TOL = 1.0
@@ -31247,23 +31263,23 @@ class TubeLayoutEditor(QMainWindow):
             row_num_item.setTextAlignment(Qt.AlignCenter)
             right_table.setItem(i, 0, row_num_item)
 
-            # 上行管数
+            # 上行管数 / 下行管数（界面 y 轴向下为正，显示时与统计值上下对调）
             up_count = (
                 len(self.sorted_current_centers_up[i])
                 if i < len(self.sorted_current_centers_up)
                 else 0
             )
-            up_item = QTableWidgetItem(str(up_count))
-            up_item.setTextAlignment(Qt.AlignCenter)
-            right_table.setItem(i, 1, up_item)
-
-            # 下行管数
             down_count = (
                 len(self.sorted_current_centers_down[i])
                 if i < len(self.sorted_current_centers_down)
                 else 0
             )
-            down_item = QTableWidgetItem(str(down_count))
+            # 显示：上列放下行统计值，下列放上行统计值；text() 仍返回原始统计值
+            up_item = _TubeCountDisplayItem(down_count, up_count)
+            up_item.setTextAlignment(Qt.AlignCenter)
+            right_table.setItem(i, 1, up_item)
+
+            down_item = _TubeCountDisplayItem(up_count, down_count)
             down_item.setTextAlignment(Qt.AlignCenter)
             right_table.setItem(i, 2, down_item)
 
@@ -31386,15 +31402,20 @@ class TubeLayoutEditor(QMainWindow):
                             line_num_item.setTextAlignment(Qt.AlignCenter)
                             right_table.setItem(row, 0, line_num_item)
 
-                            # 上行管孔数量
+                            # 上行管孔数量 / 下行管孔数量
+                            # 与 update_tube_nums_y 保持一致：仅显示层上下对调，
+                            # item.text() 仍返回数据库原始值，保存逻辑不变。
                             holes_up = data["管孔数量（上）"]
-                            holes_up_item = QTableWidgetItem(str(holes_up))
+                            holes_down = data["管孔数量（下）"]
+                            holes_up_item = _TubeCountDisplayItem(
+                                holes_down, holes_up
+                            )
                             holes_up_item.setTextAlignment(Qt.AlignCenter)
                             right_table.setItem(row, 1, holes_up_item)
 
-                            # 下行管孔数量
-                            holes_down = data["管孔数量（下）"]
-                            holes_down_item = QTableWidgetItem(str(holes_down))
+                            holes_down_item = _TubeCountDisplayItem(
+                                holes_up, holes_down
+                            )
                             holes_down_item.setTextAlignment(Qt.AlignCenter)
                             right_table.setItem(row, 2, holes_down_item)
 
