@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import datetime as dt
+import hashlib
 import json
 from pathlib import Path
 import uuid
@@ -10,6 +11,7 @@ import uuid
 import pymysql
 
 from .fabric import Fabric, digest
+from .nozzle_data import nozzle_database_rows
 from .private_database import _options, assert_private, atomic_json, quote, start_private
 
 ACTIVITY = "产品设计活动库"
@@ -159,14 +161,10 @@ class EvidenceData:
             cur.execute("INSERT INTO 产品设计活动库.产品设计活动表_元件附加参数合并表 (产品ID,元件ID,参数名称,参数值,参数单位,Tab分类,模板名称,模板ID) SELECT %s,元件ID,参数名称,参数值,参数单位,Tab分类,'None',模板ID FROM 材料库.元件附加参数合并表 WHERE 模板ID=%s", (identity, template_id))
 
     def _seed_nozzles(self, cur, identity, data):
-        rows = ((data.get("nozzles") or {}).get("data") or {}).get("nozzles", [])
-        for index, row in enumerate(rows, 1):
-            self._insert(cur, ACTIVITY, "产品设计活动表_管口表", dict(产品ID=identity, 管口ID=index,
-                管口代号=row.get("code", ""), 管口功能=row.get("name_cn") or row.get("name", ""), 公称尺寸=row.get("dn", ""),
-                压力等级=row.get("pressure", ""), 法兰标准=row.get("flange_standard", ""), 密封面型式=row.get("flange_face", ""),
-                外伸高度=row.get("outside_height", ""), **{"周向方位（°）": row.get("azimuth_deg")}))
+        for index, row in enumerate(nozzle_database_rows(data), 1):
+            self._insert(cur, ACTIVITY, "产品设计活动表_管口表", dict(row, 产品ID=identity, 管口ID=index))
 
-    def prepare(self, run_id, product_id, module):
+    def prepare(self, run_id, product_id, module, unified=False):
         from .ui_assets import ensure_ui_assets, PACKAGES
         if module not in PACKAGES:
             raise ValueError("未知原界面模块。")
@@ -177,13 +175,19 @@ class EvidenceData:
             raise ValueError("任务不存在。")
         summary = json.loads(row[0])
         contexts = {}
+        current_product_only = unified and module != "tube_bundle"
         for product in summary["products"]:
             if not product.get("draft_path"):
                 continue
+            selected = product["id"] == product_id
+            if current_product_only and not selected and module != "project":
+                continue
             data_path = Path(product["draft_path"]).parent / "draft-product.json"
-            data = json.loads(data_path.read_text(encoding="utf-8"))
-            self.ensure_product(run_id, data)
-            contexts[product["id"]] = dict(path=str(data_path), sha256=digest(data_path), product=data["product"])
+            raw = data_path.read_bytes()
+            data = json.loads(raw)
+            if not current_product_only or (selected and module == "elements"):
+                self.ensure_product(run_id, data)
+            contexts[product["id"]] = dict(path=str(data_path), sha256=hashlib.sha256(raw).hexdigest(), product=data["product"])
         if product_id not in contexts:
             raise ValueError("该产品尚没有可供原界面读取的数据快照。")
         session = self.home / "evidence_sessions" / uuid.uuid4().hex

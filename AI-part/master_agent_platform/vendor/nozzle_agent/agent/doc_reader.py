@@ -100,10 +100,14 @@ def _require_pdfplumber():
 
 
 def _locate_table(page):
-    """在一页里找管口表。返回 (rows, colmap, header_idx) 或 None。
+    """在一页里找管口表。返回 (rows, colmap, header_idx, headers) 或 None。
 
     先按表格线读；读不到再按文字位置推断（很多数据表其实没有竖线）。
     注意 pdfplumber 的 find_tables 只接位置参数，用 **settings 会直接抛 TypeError。
+
+    headers 是「字段 -> 这一列的表头文字（含表头下一格）」，用来判口径体系
+    （DN / NPS、PN / Class）。表头下一格也拼上，是因为有的表把「PN（MPa）」
+    单独放在表头下面一行。
     """
     for settings in TABLE_SETTINGS:
         try:
@@ -122,8 +126,27 @@ def _locate_table(page):
                 colmap = _map_columns(cells)
                 if not _is_nozzle_header(colmap):
                     continue
-                return rows, colmap, ri
+                return rows, colmap, ri, _header_texts(rows, ri, cells, colmap)
     return None
+
+
+def _header_texts(rows: List[List[Optional[str]]], header_idx: int,
+                  cells: List[str], colmap: Dict[str, int]) -> Dict[str, str]:
+    """每个字段这一列的表头文字；表头下一行同列的内容也拼进来。
+
+    拼下一行是为了兜住"两行表头"的排版（第一行「公称压力」、第二行「PN（MPa）」）。
+    下一行其实是首条数据时也无害：值里的 DN / PN / Class 前缀本来就是可靠线索。
+    """
+    nxt = rows[header_idx + 1] if header_idx + 1 < len(rows) else []
+    out: Dict[str, str] = {}
+    for field, idx in colmap.items():
+        text = cells[idx] if idx < len(cells) else ""
+        below = _clean(nxt[idx]) if idx < len(nxt) else ""
+        # 只接短片段，避免把一整段说明文字（设计压力 1.6 MPa …）当成表头
+        if below and len(below) <= 24:
+            text = f"{text} {below}".strip()
+        out[field] = text
+    return out
 
 
 def _is_nozzle_header(colmap: Dict[str, int]) -> bool:
@@ -365,11 +388,13 @@ def read_nozzle_table(pdf_path: str,
                 f"第 {page_idx + 1} 页没认出管口表：表头需要同时有「序号」和「名称」，"
                 "并且至少两个管口属性列（公称直径 / 公称压力 / 法兰标准 / 密封面…）。")
 
-        rows, colmap, header_idx = located
+        rows, colmap, header_idx, headers = located
         raw_rows = _collect_rows(rows, header_idx, colmap, page_idx)
         sheet, sheet_total = _sheet_no(pdf.pages[page_idx])
         found = {"page": page_idx + 1, "raw_rows": len(raw_rows),
-                 "header_idx": header_idx, "sheet": sheet, "sheet_total": sheet_total}
+                 "header_idx": header_idx, "sheet": sheet, "sheet_total": sheet_total,
+                 # 表头原文：判口径体系（DN/NPS、PN/Class）只能看它，别猜
+                 "headers": headers}
 
     if report is not None:
         report.update(found)

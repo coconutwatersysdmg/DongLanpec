@@ -360,9 +360,12 @@ class NozzleValidator:
                 return None
 
         az = num("周向方位(°)")
-        if az is not None and not (0 <= az <= 360):
-            out.append(Issue("周向方位(°)", "error", f"周向方位 {az:g}° 超出 0~360° 范围",
-                             "方位角按顺时针计量，0 与 360 等价", "az_range"))
+        # 方位只取 0 / 90 / 180 / -90 四个值（左用 -90，不写 270），
+        # 别的数说明来源不对——这一列不是连续角度，别按量角器去填
+        if az is not None and az not in (0, 90, 180, -90):
+            out.append(Issue("周向方位(°)", "error",
+                             f"周向方位 {az:g}° 不是合法取值",
+                             "只能填 0（正上）、90（正右）、180（正下）、-90（正左）", "az_range"))
         ang = num("轴向夹角")
         if ang is not None and not (0 <= ang <= 180):
             out.append(Issue("轴向夹角", "error", f"轴向夹角 {ang:g}° 超出 0~180° 范围",

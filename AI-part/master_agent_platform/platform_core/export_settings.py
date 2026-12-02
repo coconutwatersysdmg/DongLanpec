@@ -50,7 +50,7 @@ class ExportSettingsDialog(QDialog):
         path_row.addWidget(self.directory, 1)
         path_row.addWidget(browse)
         layout.addLayout(path_row)
-        help_text = QLabel('用于导出任务草稿包和模块 JSON。')
+        help_text = QLabel('用于导出任务草稿包、模块 JSON 和产品资料分包。')
         help_text.setWordWrap(True)
         layout.addWidget(help_text)
         self.message = QLabel()

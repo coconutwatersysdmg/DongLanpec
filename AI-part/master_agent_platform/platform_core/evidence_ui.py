@@ -132,6 +132,8 @@ class EvidencePanel(QWidget):
                 self.status.setText("已切换到当前打开的原工作台。")
                 return
         request = ("prepare", self.summary["run_id"], self.product.currentData(), self.module.currentData())
+        if getattr(self, "runtime", None) == BASE / "module_runtime.py":
+            request += (True,)
         self.status.setText("正在准备独立产品上下文和原模块窗口…")
         self.start_job(request, self.launch, self.failed)
 

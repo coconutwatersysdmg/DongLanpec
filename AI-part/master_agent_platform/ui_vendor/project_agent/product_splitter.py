@@ -37,6 +37,10 @@ import re
 # (?!PR-) 是为了排除「OST-PR-19001」这种专业文件号，它不是设备位号。
 TAG_RE = re.compile(r"OST-(?!PR-)[A-Z]{1,3}-\d{3,5}[A-Z]?(?:/[A-Z])?")
 
+# 位号「OST-E-1903A/B」= 两台设备（A、B）共用一个位号，系统里要建两个产品。
+# 只认半角/全角斜杠：不能把「OST-E-1903A-B」这种连字符位号误拆。
+AB_TAG_RE = re.compile(r"^(.*?)\s*([A-Z])\s*[/／]\s*([A-Z])\s*$")
+
 # 设备规格串开头的型式代码：BKU500/900-... → BKU
 FORM_RE = re.compile(r"^([A-Z]{2,4})\d")
 
@@ -120,6 +124,16 @@ def split(paths, logger=None):
                 got["products"], got["evidence"]["products"])
         out["notes"].extend(got["notes"])
 
+    # 1.5) 位号带 A/B 的拆成两台独立产品
+    # 「OST-E-1903A/B + 需要台数 2」不是一台设备，是 A、B 两台共用一个位号，
+    # 系统里一个产品一行，所以必须拆开，否则后面落库/条件输入都少一台。
+    out["products"], out["evidence"]["products"], ab_tags = _expand_ab_products(
+        out["products"], out["evidence"]["products"])
+    if ab_tags:
+        out["notes"].append(
+            "%s 位号是 A/B 两台共用一个位号，已拆成独立产品（各 1 台）"
+            % "、".join(ab_tags))
+
     # 2) xlsx：补项目级字段 + 交叉核对清单
     for p in xlsx_paths:
         try:
@@ -154,19 +168,22 @@ def split(paths, logger=None):
             tag = (cand.get("设备位号") or "").strip()
             if not tag:
                 continue
-            idx = _index_of(out["products"], tag)
+            # A/B 位号在 PDF 侧已拆成 A、B 两行，清单里仍是「1903A/B」，
+            # 所以要能一对多匹配，否则会误报"表格里有一台设备在 PDF 中找不到"
+            hits = _match_indices(out["products"], tag)
             src_ev = cand_evs[ci] if ci < len(cand_evs) else {}
-            if idx >= 0:
-                for k, v in cand.items():
-                    if k.startswith("_"):
-                        continue
-                    if v and not out["products"][idx].get(k):
-                        out["products"][idx][k] = v
-                        # 依据也要一起带过来（比如图号来自哪一列）
-                        if k in src_ev:
-                            while len(out["evidence"]["products"]) <= idx:
-                                out["evidence"]["products"].append({})
-                            out["evidence"]["products"][idx][k] = src_ev[k]
+            if hits:
+                for idx in hits:
+                    for k, v in cand.items():
+                        if k.startswith("_"):
+                            continue
+                        if v and not out["products"][idx].get(k):
+                            out["products"][idx][k] = v
+                            # 依据也要一起带过来（比如图号来自哪一列）
+                            if k in src_ev:
+                                while len(out["evidence"]["products"]) <= idx:
+                                    out["evidence"]["products"].append({})
+                                out["evidence"]["products"][idx][k] = src_ev[k]
             else:
                 out["notes"].append("表格里有一台设备在 PDF 中找不到：%s（%s）"
                                     % (tag, cand.get("产品名称") or "无名称"))
@@ -570,6 +587,79 @@ def _index_of(products, tag):
         if (p.get("设备位号") or "").strip() == tag:
             return i
     return -1
+
+
+def _expand_ab_products(products, evidences):
+    """
+    把「OST-E-1903A/B」这种两位号拆成两台独立产品。
+
+    products 与 evidences 一一对应，拆完仍然一一对应；
+    第三个返回值是「被拆过的原始位号」列表，用于给用户提示。
+
+    几条约定：
+      · 两个产品共用同一段原文页码（一张数据表盖两台，规格完全相同）
+      · 需要台数按字母数平均分：2 台 → 各 1；4 台 → 各 2
+      · 其余字段原样复制，只有位号和台数不同
+    """
+    out_p, out_e, split_tags = [], [], []
+    for i, p in enumerate(products):
+        ev = evidences[i] if i < len(evidences) else {}
+        tag = (p.get("设备位号") or "").strip()
+        m = AB_TAG_RE.match(tag)
+        if not m:
+            out_p.append(p)
+            out_e.append(ev)
+            continue
+
+        base = m.group(1)
+        letters = [m.group(2), m.group(3)]
+        qty = int(p.get("_qty") or 1)
+        per = max(1, qty // len(letters))
+
+        for letter in letters:
+            q = dict(p)
+            q["设备位号"] = base + letter
+            q["_qty"] = per
+            q["_tag_group"] = tag        # 原始合并位号，界面可提示"原为 1903A/B"
+            out_p.append(q)
+            # 依据是嵌套 dict，必须逐项浅拷贝一层，
+            # 否则两个产品共享同一个 evidence 对象，改一个会串到另一个
+            ev2 = {k: (dict(v) if isinstance(v, dict) else v)
+                   for k, v in (ev or {}).items()}
+            # 原文写的是「Item NO.: OST-E-1903A/B」，拆出来的 A（更别说 B）
+            # 在原文里搜不到完整串。把原文写法记进 original，
+            # 依据列才能红框落在合并位号上，而不是报"原文无此字符串"。
+            if isinstance(ev2.get("设备位号"), dict):
+                ev2["设备位号"].setdefault("original", tag)
+            out_e.append(ev2)
+        split_tags.append(tag)
+    return out_p, out_e, split_tags
+
+
+def _match_indices(products, tag):
+    """
+    位号 → 产品下标列表（通常 1 个）。
+
+    A/B 位号会被拆成两行，而设备清单里仍写「1903A/B」，
+    这时要返回两个下标，把清单里的名称补到两台上面，
+    否则会误报"表格里有一台设备在 PDF 中找不到"。
+    """
+    tag = (tag or "").strip()
+    exact = [i for i, p in enumerate(products)
+             if (p.get("设备位号") or "").strip() == tag]
+    if exact:
+        return exact
+
+    m = AB_TAG_RE.match(tag)
+    if m:
+        base = m.group(1)
+        want = {base + m.group(2), base + m.group(3)}
+        return [i for i, p in enumerate(products)
+                if (p.get("设备位号") or "").strip() in want]
+
+    # 产品侧拆过、清单侧写的是别的形式：按原始合并位号兜底
+    return [i for i, p in enumerate(products)
+            if (p.get("_tag_group") or "") == tag]
 
 
 def _tag_key(tag):

@@ -3,6 +3,8 @@ import datetime as dt
 import json
 from pathlib import Path
 
+from .nozzle_data import FIELD_LABELS, normalize_nozzles
+
 LABELS = {"project": "项目识别", "conditions": "条件抽取", "elements": "材料解析", "nozzles": "管口解析",
           "tube_bundle": "管束几何", "review_conditions": "来源复查"}
 
@@ -109,10 +111,12 @@ def space_snapshot(fabric, run_id, product_id=None):
         for row in (data.get("elements") or {}).get("intents", []):
             structured.append(dict(product=item.get("tag"), module="材料候选", field=row.get("raw_name", ""), value={k: row.get(k) for k in ("材料类型", "材料牌号", "材料标准", "供货状态")}, origin=row.get("review_origin") or row.get("source_tag", "")))
         nozzle_data = (data.get("nozzles") or {}).get("data", {})
-        for nozzle in nozzle_data.get("nozzles", []):
-            for field, label in nozzle_data.get("field_labels", {}).items():
+        for nozzle in normalize_nozzles(nozzle_data):
+            for field, label in nozzle_data.get("field_labels", FIELD_LABELS).items():
+                evidence = nozzle.get("field_evidence", {}).get(field, {})
                 structured.append(dict(product=item.get("tag"), module="管口实例", field=str(nozzle.get("code", ""))+" · "+label,
-                    value=nozzle.get(field), origin=nozzle.get("review_origin") or "产品原文"))
+                    value=nozzle.get(field), origin=evidence.get("excerpt") or nozzle.get("review_origin", ""),
+                    page=evidence.get("page")))
         for source in data.get("sources", []):
             entry = resources.setdefault(source["id"], dict(source, products=[], role="知识资料" if source["id"] in data.get("knowledge_references", []) else "输入文件"))
             entry["products"].append(item.get("tag") or item["id"])

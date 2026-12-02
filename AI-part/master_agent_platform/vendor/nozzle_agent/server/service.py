@@ -6,7 +6,7 @@ HTTP 只是它的一层皮（`server/http_api.py`）。将来要挂消息队列�
 或者嵌进别人的进程，直接调这里的函数就行，不用碰网络。
 
 约定：
-- 输入是「文件字节」或「路径」，输出是 `dlp.nozzle-list/2` 载荷 + 提示列表；
+- 输入是「文件字节」或「路径」，输出是 `contract.SCHEMA` 载荷 + 提示列表；
 - 出错抛 `ApiError`，里面带契约里的错误码，由传输层决定怎么表达（HTTP 状态码）；
 - 不在这里读写全局状态，配置通过 `ApiConfig` 传进来。
 """
@@ -112,7 +112,7 @@ def _warnings_of(res: doc_import.DocResult) -> List[str]:
         if unresolved:
             out.append(
                 f"{len(unresolved)} 个管口的周向方位没认出来（{'、'.join(unresolved)}），"
-                "这些行的 azimuth_deg 是 null，需要人工在图纸上补")
+                "这些行的「周向方位」是 null，需要人工对着左视图补")
     elif res.azimuth_error:
         out.append(f"周向方位未识别：{res.azimuth_error}")
     return out
@@ -274,7 +274,7 @@ def parse_batch(items: List[Dict[str, Any]], cfg: ApiConfig, *,
 # ---------------------------------------------------------------- 对外：方位
 def azimuth_of_bytes(data: bytes, filename: str,
                      cfg: ApiConfig) -> Dict[str, Any]:
-    """只做端视图方位识别，不读管口表。"""
+    """只做左视图（端视图）方位识别，不读管口表。"""
     from agent import azimuth as az_mod
 
     if len(data) > cfg.max_file_bytes:
@@ -308,7 +308,7 @@ def _layout(az_mod, path: str) -> Dict[str, Any]:
     res = az_mod.analyze(path)
     if not res.ok:
         raise ApiError("NO_TABLE", f"方位图没识别出来：{res.error}",
-                       "端视图缺失或不是常见画法时可跳过方位，直接用管口表结果")
+                       "左视图缺失或不是常见画法时可跳过方位，直接用管口表结果")
     return res.layout()
 
 

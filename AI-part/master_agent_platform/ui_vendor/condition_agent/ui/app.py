@@ -122,11 +122,14 @@ class ParseWorker(QThread):
     def run(self):
         fi = self.file_info or {}
         try:
+            # 先判产品类型：提示词要按类型给固定选项，proposal.build 归一化也要它
+            form = std_table.detect_form(self.pages)
             res = extractor.extract(
                 self.pages,
                 file_name=fi.get("name", ""),
                 equipment=self.equipment,
                 all_blocks=self.blocks or None,
+                form=form,
             )
             rows = proposal.build(
                 res.get("items") or [],
@@ -134,13 +137,14 @@ class ParseWorker(QThread):
                 source_path=fi.get("path", ""),
                 source_type=fi.get("kind", ""),
                 skipped=res.get("skipped"),
+                form=form,
             )
             res["rows"] = rows
 
             # 产品类型（管壳式热交换器/卧式容器）与型式代号（BKU/BEM/NEN…）
             # 是两个维度：前者对应库里「所属类型」，后者对应「所属型式」。
             eq_spec = (res.get("equipment") or {}).get("spec") or ""
-            res["form"] = std_table.detect_form(self.pages)
+            res["form"] = form
             pform_code = std_table.product_form(eq_spec)
 
             # 设计数据白名单过滤：抽取层按参数名全局匹配，PDF 设备规格里的
@@ -187,6 +191,9 @@ class ParseWorker(QThread):
                 "ndt_rows": [], "ndt_note": "", "paint_rows": [],
                 "paint_note": "", "pform": None,
             }
+        # 设计阶段从产品元数据带下来（不是从 PDF 抽的）：
+        # 方案设计时确认窗会隐藏「涂漆数据」页签
+        res["design_stage"] = fi.get("design_stage") or ""
         self.done.emit(res)
 
 
@@ -459,8 +466,14 @@ class ConditionAgentWindow(QMainWindow):
 
         btn = QPushButton(label)
         btn.setCursor(Qt.PointingHandCursor)
-        btn.setToolTip("%s ｜ %s ｜ %s\n点击开始处理这个产品"
-                       % (tag, name or "（无名称）", page or "无页码"))
+        stage = p.get("design_stage") or ""
+        tip = "%s ｜ %s ｜ %s" % (tag, name or "（无名称）", page or "无页码")
+        if stage:
+            tip += "\n设计阶段：%s" % stage
+        if stage == "方案设计":
+            tip += "（不显示「涂漆数据」页签）"
+        tip += "\n点击开始处理这个产品"
+        btn.setToolTip(tip)
         sel = (self._cur_product is not None and
                self._cur_product.get("tag") == p["tag"])
         bg = "#E7EEF7" if sel else "#ffffff"
@@ -532,6 +545,8 @@ class ConditionAgentWindow(QMainWindow):
             "name": meta["name"], "kind": meta.get("kind", ""),
             "chars": meta.get("chars", 0), "pages": meta.get("pages", 0),
             "path": meta.get("path", ""),
+            # 产品元数据里的设计阶段：决定涂漆页签显不显示
+            "design_stage": (p or {}).get("design_stage") or "",
         }
         self._result = None
         self.btn_review.setEnabled(False)
@@ -705,7 +720,12 @@ class ConditionAgentWindow(QMainWindow):
             lines.append(ndt_note + "，已列入「无损检测」页签。")
         paint_note = res.get("paint_note") or ""
         if paint_note:
-            lines.append(paint_note + "，已列入「涂漆数据」页签。")
+            # 方案设计不显示涂漆页签，就别再说"已列入"了
+            if std_table.hide_paint(res.get("design_stage")):
+                lines.append("设计阶段为「方案设计」，本次不显示「涂漆数据」页签"
+                             "（涂漆参数已照常抽取，需要时可切换阶段查看）。")
+            else:
+                lines.append(paint_note + "，已列入「涂漆数据」页签。")
 
         n_shell = sum(1 for r in rows if r.get("side") == ps.SHELL)
         n_tube = sum(1 for r in rows if r.get("side") == ps.TUBE)
@@ -770,6 +790,7 @@ class ConditionAgentWindow(QMainWindow):
                             paint_rows=self._result.get("paint_rows") or [],
                             form=self._result.get("form"),
                             pform=self._result.get("pform"),
+                            design_stage=self._result.get("design_stage"),
                             total_pages=fi.get("pages"))
         if dlg.exec_() == ConfirmDialog.Accepted:
             self._result["rows"] = dlg.result_rows or []
@@ -777,6 +798,8 @@ class ConditionAgentWindow(QMainWindow):
             self._result["gen_rows"] = dlg.result_gen_rows or []
             self._result["ndt_rows"] = dlg.result_ndt_rows or []
             self._result["paint_rows"] = dlg.result_paint_rows or []
+            # 用户勾了「显示全部页签」的话，后面的摘要也要把涂漆算进来
+            self._result["show_all_tabs"] = bool(dlg.chk_all_tabs.isChecked())
             self._append_bot(self._compose_confirmed(self._result))
 
             # 记进"多份来源"池：同一文件重复确认时覆盖
@@ -864,7 +887,8 @@ class ConditionAgentWindow(QMainWindow):
                                 sh or "—", tu or "—", tag))
 
         paint_rows = res.get("paint_rows") or []
-        if paint_rows:
+        if paint_rows and not (std_table.hide_paint(res.get("design_stage"))
+                               and not res.get("show_all_tabs")):
             lines.append("")
             lines.append("【涂漆数据】（模板骨架，具体油漆规定需人工填）")
             for r in paint_rows:

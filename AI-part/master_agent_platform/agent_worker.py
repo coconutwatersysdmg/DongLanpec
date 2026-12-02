@@ -33,7 +33,8 @@ def run(request):
     if agent in ("conditions", "review_conditions"):
         sys.path.insert(0, str(BASE / "vendor" / "condition_agent"))
         import api
-        data = api.run_condition_agent(request["path"], equipment_tag=request.get("tag"), save_record=False)
+        data = api.run_condition_agent(request["path"], equipment_tag=request.get("source_tag") or request.get("tag"),
+                                       design_stage=request.get("design_stage"), save_record=False)
         if data.get("status") != "ok":
             raise RuntimeError(data.get("error") or "条件抽取失败")
         from platform_core.source_evidence import bind_condition_sources
@@ -61,7 +62,9 @@ def run(request):
         path = Path(request["path"]).resolve()
         data, notes = parse_path(str(path), ApiConfig(allow_local_path=True, allow_root=str(path.parent)),
                                  with_azimuth=True)
-        return dict(data=data, notes=notes)
+        from platform_core.fabric import digest
+        from platform_core.nozzle_data import prepare_nozzle_export
+        return dict(data=prepare_nozzle_export(data, path, digest(path)), notes=notes)
     if agent == "tube_structure":
         from tube_agent.bundle.structure_extract import extract_structure_parameters
         return extract_structure_parameters(request["path"],

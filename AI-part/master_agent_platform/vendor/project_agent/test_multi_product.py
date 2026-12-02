@@ -30,8 +30,8 @@ PDF = os.path.join(DOCS, "DD-DDS-OST-PR-19001 管壳式换热器数据表 -20220
 XLSX_TASK = os.path.join(DOCS, "项目执行任务书-渤中19-6 滨州工程-换热器.xlsx")
 XLSX_REC = os.path.join(DOCS, "OED2022-32 渤中19-6 滨州工程-14台换热器--项目记录表 .xlsx")
 
-EXPECT_PRODUCTS = 11        # 11 个位号（A/B 双台合并为一个位号）
-EXPECT_UNITS = 14           # 数量列合计：1+2+2+1+1+1+2+1+1+1+1
+EXPECT_PRODUCTS = 14        # 14 个产品：11 个位号，其中 3 个是 A/B 双台，各拆成两个
+EXPECT_UNITS = 14           # 拆开后每台 1 台，合计仍是 1+2+2+1+1+1+2+1+1+1+1 = 14
 EXPECT_FORMS = {"BKU", "BFU", "BES", "BKM"}
 
 fails, warns, oks = [], [], []
@@ -195,6 +195,25 @@ def main():
     else:
         ok("有值时照常显示，不会误藏")
 
+    # --- A/B 位号必须拆成两台（不能留「1903A/B」这种合并位号）---
+    merged = [p.get("设备位号") for p in prods if "/" in (p.get("设备位号") or "")]
+    if merged:
+        fail("这些位号还是 A/B 合并状态，没拆成两台：%s" % "、".join(merged))
+    else:
+        ok("A/B 位号已拆成独立产品")
+
+    pairs = {}
+    for p in prods:
+        g = p.get("_tag_group")
+        if g:
+            pairs.setdefault(g, []).append(p.get("设备位号"))
+    bad_pairs = {g: v for g, v in pairs.items() if len(v) != 2}
+    if bad_pairs:
+        fail("拆出来的台数不对：%s" % bad_pairs)
+    else:
+        ok("拆开成对：%s" % "、".join("%s→%s" % (g, "+".join(v))
+                                    for g, v in sorted(pairs.items())))
+
     # --- 设计阶段：必须能用原文写法定位（防回归）---
     # 产品的「设计阶段」值被归一成「详细设计」，但原文写的是「详细工程设计」。
     # evidence 里必须带 original，否则依据列会显示"原文无此字符串"。
@@ -221,23 +240,25 @@ def main():
     if no_span:
         fail("这些设备没算出页码范围：%s" % "、".join(no_span))
     else:
-        # 按页范围排序，检查连续不重叠
-        spans = sorted((p["_page_start"], p["_page_end"], p.get("设备位号"))
-                       for p in prods)
+        # 按页范围排序，检查连续不重叠。
+        # A/B 拆出来的两台共用同一段页码（一张数据表盖两台），
+        # 所以先按 (起,止) 去重，否则会被误判成"重叠"。
+        uniq = sorted({(p["_page_start"], p["_page_end"]) for p in prods})
         gaps, overlaps = [], []
-        for a, b in zip(spans, spans[1:]):
+        for a, b in zip(uniq, uniq[1:]):
             if b[0] != a[1] + 1:
                 if b[0] <= a[1]:
-                    overlaps.append("%s 与 %s" % (a[2], b[2]))
+                    overlaps.append("P%d-%d 与 P%d-%d" % (a[0], a[1], b[0], b[1]))
                 else:
-                    gaps.append("%s→%s" % (a[2], b[2]))
+                    gaps.append("P%d-%d→P%d-%d" % (a[0], a[1], b[0], b[1]))
         if overlaps:
             fail("页码范围有重叠：%s" % "、".join(overlaps))
         elif gaps:
             warn("页码范围不连续（中间有别的页）：%s" % "、".join(gaps))
         else:
-            span_desc = "、".join("P%d-%d" % (a, b) for a, b, _ in spans[:3])
-            ok("页码范围连续：%s … 共 %d 段" % (span_desc, len(spans)))
+            span_desc = "、".join("P%d-%d" % (a, b) for a, b in uniq[:3])
+            ok("页码范围连续：%s … 共 %d 段（%d 个产品，A/B 共页）"
+               % (span_desc, len(uniq), len(prods)))
 
     # --- 依据：每台设备都应有页码 ---
     no_page = [p.get("设备位号") for p in prods if not p.get("_page")]

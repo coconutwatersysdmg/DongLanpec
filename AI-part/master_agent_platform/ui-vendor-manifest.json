@@ -25,9 +25,9 @@
     {
       "source": "AI-part\\ai_xiangmuguanli\\app.py",
       "target": "ui_vendor\\project_agent\\app.py",
-      "source_sha256": "2b454736b7a9f23ad7a2bdea58680db6e095ef35c902d25589032e75cf9092f1",
-      "sha256": "2b454736b7a9f23ad7a2bdea58680db6e095ef35c902d25589032e75cf9092f1",
-      "bytes": 46480
+      "source_sha256": "5abdd5209a70365690f264e3531ef1e1ad1c27cde65e23a8d2f5908ba4a23b44",
+      "sha256": "75fb8cce77a08e06b32f80f6ec2959c52d7641b0b6ee4e68836c382aab809970",
+      "bytes": 47524
     },
     {
       "source": "AI-part\\ai_xiangmuguanli\\check_key.py",
@@ -39,16 +39,16 @@
     {
       "source": "AI-part\\ai_xiangmuguanli\\config.py",
       "target": "ui_vendor\\project_agent\\config.py",
-      "source_sha256": "4d81846bf4f22213a20e595e2bb52645fdcc2624b271912501a89aba73e7a33f",
-      "sha256": "4d81846bf4f22213a20e595e2bb52645fdcc2624b271912501a89aba73e7a33f",
-      "bytes": 6156
+      "source_sha256": "9537cd3326bd6393eed98583da8cd64ef578929d539656b2053585cc36486c33",
+      "sha256": "9537cd3326bd6393eed98583da8cd64ef578929d539656b2053585cc36486c33",
+      "bytes": 6638
     },
     {
       "source": "AI-part\\ai_xiangmuguanli\\confirm_dialog.py",
       "target": "ui_vendor\\project_agent\\confirm_dialog.py",
-      "source_sha256": "83077f400a80208ea480c85979467b731ab295ac77375337ac0e9a4f19ff37d2",
-      "sha256": "83077f400a80208ea480c85979467b731ab295ac77375337ac0e9a4f19ff37d2",
-      "bytes": 29013
+      "source_sha256": "7ff70854c839e6c77f09b8bd0515e91c9d89d9ab52ee623036b31646a24f6aea",
+      "sha256": "7ff70854c839e6c77f09b8bd0515e91c9d89d9ab52ee623036b31646a24f6aea",
+      "bytes": 30397
     },
     {
       "source": "AI-part\\ai_xiangmuguanli\\evidence.py",
@@ -67,16 +67,16 @@
     {
       "source": "AI-part\\ai_xiangmuguanli\\multi_confirm_dialog.py",
       "target": "ui_vendor\\project_agent\\multi_confirm_dialog.py",
-      "source_sha256": "0a82a554958a87142b47c64711b77f188bc81766160614cfbe205bd19401c7ec",
-      "sha256": "0a82a554958a87142b47c64711b77f188bc81766160614cfbe205bd19401c7ec",
-      "bytes": 33682
+      "source_sha256": "650f77b92011b058c40bb9366a217d946166e1180aafc75a379fe9f1976e523b",
+      "sha256": "650f77b92011b058c40bb9366a217d946166e1180aafc75a379fe9f1976e523b",
+      "bytes": 35484
     },
     {
       "source": "AI-part\\ai_xiangmuguanli\\product_splitter.py",
       "target": "ui_vendor\\project_agent\\product_splitter.py",
-      "source_sha256": "d18b8f5c38a0b7f5faa409a010726bf02132506d66fd9b665c309ecc4bc5b25b",
-      "sha256": "d18b8f5c38a0b7f5faa409a010726bf02132506d66fd9b665c309ecc4bc5b25b",
-      "bytes": 26620
+      "source_sha256": "4b40e0380cc516d4051f4998e01429c81d1c7e6c4241869d8c56f75910e80472",
+      "sha256": "4b40e0380cc516d4051f4998e01429c81d1c7e6c4241869d8c56f75910e80472",
+      "bytes": 30690
     },
     {
       "source": "AI-part\\ai_xiangmuguanli\\record_store.py",
@@ -109,9 +109,9 @@
     {
       "source": "AI-part\\ai_xiangmuguanli\\test_multi_product.py",
       "target": "ui_vendor\\project_agent\\test_multi_product.py",
-      "source_sha256": "21bb25badfd6ad0f130fac2222fbf64d7b76b864514be83547642a05098703f8",
-      "sha256": "21bb25badfd6ad0f130fac2222fbf64d7b76b864514be83547642a05098703f8",
-      "bytes": 11688
+      "source_sha256": "bb1a86048e342f1bd3f1a4cf3d305b594e7695b876539af0dc88e9a063aab8b5",
+      "sha256": "bb1a86048e342f1bd3f1a4cf3d305b594e7695b876539af0dc88e9a063aab8b5",
+      "bytes": 12739
     },
     {
       "source": "AI-part\\ai_xiangmuguanli\\test_real_files.py",
@@ -130,16 +130,16 @@
     {
       "source": "AI-part\\ai_tiaojianshuru\\api.py",
       "target": "ui_vendor\\condition_agent\\api.py",
-      "source_sha256": "ada41924026a7429d44b8bbc7e9d059b86bb86ccf0173ebfb0307c7f7a35fa36",
-      "sha256": "ada41924026a7429d44b8bbc7e9d059b86bb86ccf0173ebfb0307c7f7a35fa36",
-      "bytes": 9898
+      "source_sha256": "b95586d78957f72ca53cd26df80702087b479c95a9a704d89870092892b66881",
+      "sha256": "953a9b10cc68fd180864a0b16e8edb16861dae1056332db50f55b144dab6f17a",
+      "bytes": 12007
     },
     {
       "source": "AI-part\\ai_tiaojianshuru\\config.py",
       "target": "ui_vendor\\condition_agent\\config.py",
-      "source_sha256": "c7b6e520ff4ec8c140e082535519327b2386a653f7e181c24e00e5f7e2915f1e",
-      "sha256": "c7b6e520ff4ec8c140e082535519327b2386a653f7e181c24e00e5f7e2915f1e",
-      "bytes": 5891
+      "source_sha256": "12843c2152d1b0a8cecebad20f39aec28d37fbfacdeb0a3be7ee22628ab7a830",
+      "sha256": "12843c2152d1b0a8cecebad20f39aec28d37fbfacdeb0a3be7ee22628ab7a830",
+      "bytes": 6229
     },
     {
       "source": "AI-part\\ai_tiaojianshuru\\core\\__init__.py",
@@ -158,16 +158,16 @@
     {
       "source": "AI-part\\ai_tiaojianshuru\\core\\extractor.py",
       "target": "ui_vendor\\condition_agent\\core\\extractor.py",
-      "source_sha256": "70b1e430b24e193831fce1be6ba05c8b37c09698a07ea65ad51ced57d5ddf79e",
-      "sha256": "70b1e430b24e193831fce1be6ba05c8b37c09698a07ea65ad51ced57d5ddf79e",
-      "bytes": 37268
+      "source_sha256": "a8115c526e124d816e27b37286431dea63352c6f546bf339b8f483d828735d7e",
+      "sha256": "efbfb87acfe76e78d0becec3739582a9943fb3d03eec38906e1f723df9199ba7",
+      "bytes": 37685
     },
     {
       "source": "AI-part\\ai_tiaojianshuru\\core\\linkage.py",
       "target": "ui_vendor\\condition_agent\\core\\linkage.py",
-      "source_sha256": "2429256d2d874e007560797173eddf2cf79528dd67785fa5ccf76fb3b7873c07",
-      "sha256": "2429256d2d874e007560797173eddf2cf79528dd67785fa5ccf76fb3b7873c07",
-      "bytes": 7285
+      "source_sha256": "3caf7494474c3208ddc385cf12762c19eeb3f0ba0dc66227d5f3d464414ee347",
+      "sha256": "207d8e849fbbb8749772a8b04402945e521628a4f44a7902955c9cd80005780e",
+      "bytes": 7230
     },
     {
       "source": "AI-part\\ai_tiaojianshuru\\core\\ndt_paint.py",
@@ -179,16 +179,16 @@
     {
       "source": "AI-part\\ai_tiaojianshuru\\core\\param_spec.py",
       "target": "ui_vendor\\condition_agent\\core\\param_spec.py",
-      "source_sha256": "71c3af76a5843df3b2747c0a4d302c615dede7cd6c8606880814293ab58fd24d",
-      "sha256": "71c3af76a5843df3b2747c0a4d302c615dede7cd6c8606880814293ab58fd24d",
-      "bytes": 27063
+      "source_sha256": "da741601fc4b2ad6cfb0b7c5bbc78056617d9e27dafb11c34ddc823ad33d0cdb",
+      "sha256": "da741601fc4b2ad6cfb0b7c5bbc78056617d9e27dafb11c34ddc823ad33d0cdb",
+      "bytes": 47340
     },
     {
       "source": "AI-part\\ai_tiaojianshuru\\core\\proposal.py",
       "target": "ui_vendor\\condition_agent\\core\\proposal.py",
-      "source_sha256": "3771b0829c57a128e9f9dcee37a6467877c1abf3d659832b67e1a850a948d1d9",
-      "sha256": "3771b0829c57a128e9f9dcee37a6467877c1abf3d659832b67e1a850a948d1d9",
-      "bytes": 10707
+      "source_sha256": "0db426430cab660a014f4115c427d4f1e7d3c01864d18f01ab2fe0720a62a1b5",
+      "sha256": "14ec0539e20bc1bfd74a66d57593f079e0d414d659b56de789c9cd7670377696",
+      "bytes": 12892
     },
     {
       "source": "AI-part\\ai_tiaojianshuru\\core\\source_priority.py",
@@ -200,9 +200,9 @@
     {
       "source": "AI-part\\ai_tiaojianshuru\\core\\std_table.py",
       "target": "ui_vendor\\condition_agent\\core\\std_table.py",
-      "source_sha256": "449521ba10a8df3f52c5725812bf7d05ec45ad6f8f7ded3c6facbbc4f5ddfafd",
-      "sha256": "449521ba10a8df3f52c5725812bf7d05ec45ad6f8f7ded3c6facbbc4f5ddfafd",
-      "bytes": 35846
+      "source_sha256": "3cf436faa2cbef045a10111d2816d6677bb1543ffc7d96a82e484e8cb5830c27",
+      "sha256": "49de6b090790f2979da6deef37a2cc7b5e9559bc7d5e598a00924e096da5cbec",
+      "bytes": 40210
     },
     {
       "source": "AI-part\\ai_tiaojianshuru\\infra\\__init__.py",
@@ -235,9 +235,9 @@
     {
       "source": "AI-part\\ai_tiaojianshuru\\infra\\product_scan.py",
       "target": "ui_vendor\\condition_agent\\infra\\product_scan.py",
-      "source_sha256": "4faa671a48a91b2d804abdaf2001e0d00a39dbf50de6d508b99d019f66a50d57",
-      "sha256": "4faa671a48a91b2d804abdaf2001e0d00a39dbf50de6d508b99d019f66a50d57",
-      "bytes": 4076
+      "source_sha256": "4e7d67b32163016e32c7371589ffcc13538474778f06e1f7716672af5ec938cb",
+      "sha256": "4e7d67b32163016e32c7371589ffcc13538474778f06e1f7716672af5ec938cb",
+      "bytes": 8009
     },
     {
       "source": "AI-part\\ai_tiaojianshuru\\infra\\record_store.py",
@@ -263,16 +263,16 @@
     {
       "source": "AI-part\\ai_tiaojianshuru\\ui\\app.py",
       "target": "ui_vendor\\condition_agent\\ui\\app.py",
-      "source_sha256": "3c974873ad342295141ed8359baa09d84c96a840692aaba82232a1d425e00e46",
-      "sha256": "3c974873ad342295141ed8359baa09d84c96a840692aaba82232a1d425e00e46",
-      "bytes": 44927
+      "source_sha256": "5a1ae8ed7e206a2f08b4fab9c95ddac38d3298d3dada3826146edcdc074159a8",
+      "sha256": "a396137eba5904b2dd5e6de1eaa0aeea054356a42847c26947fd43decc4af871",
+      "bytes": 45377
     },
     {
       "source": "AI-part\\ai_tiaojianshuru\\ui\\confirm_dialog.py",
       "target": "ui_vendor\\condition_agent\\ui\\confirm_dialog.py",
-      "source_sha256": "e1671d3cb1f5f2263267d3bfff9856bc93ea9f3b9488de38b756cba4e51bc350",
-      "sha256": "e1671d3cb1f5f2263267d3bfff9856bc93ea9f3b9488de38b756cba4e51bc350",
-      "bytes": 81043
+      "source_sha256": "e48ca26ae39717f31c6d9c643c808f0d04eac9c89d27e553abbc0497487ed776",
+      "sha256": "a1e02aefe49a98239e22d94482a2260a6f8863caf2604893e58dc470c52a0539",
+      "bytes": 100496
     },
     {
       "source": "AI-part\\ai_yuanjiandingyi\\__init__.py",
@@ -642,8 +642,9 @@
       "source": "AI-part\\ai_yuanjiandingyi\\graph.py",
       "target": "ui_vendor\\elements_agent\\graph.py",
       "source_sha256": "51aa4538ed264cd1d1088914bb096e8629527fafc0a8794cbe5094c0670d5b6b",
-      "sha256": "304b0f1522550aa4024db89ded53d7b9e400811635cc2a6a69eb0738a9539c7b",
-      "bytes": 13286
+      "sha256": "c4583ebb7d6d2e0f3f996b8e841acb92319008e2c0c8461eb5305e00fd460c71",
+      "bytes": 13574,
+      "platform_patch": "Reuse source-version-matched material candidates through the regular file preview, mapping and validation steps."
     },
     {
       "source": "AI-part\\ai_yuanjiandingyi\\llm\\__init__.py",
@@ -810,9 +811,9 @@
     {
       "source": "AI-part\\ai_guankoudingyi\\agent\\azimuth.py",
       "target": "ui_vendor\\nozzle_agent\\agent\\azimuth.py",
-      "source_sha256": "849731ac43cbf0cfbe029a04bf6a0aa3120f413a940b0492a7285b1bb3ffa2ab",
-      "sha256": "849731ac43cbf0cfbe029a04bf6a0aa3120f413a940b0492a7285b1bb3ffa2ab",
-      "bytes": 31340
+      "source_sha256": "5f48a14e9589553de408a8df8f90cca0afd0e534b5ae316b587f82ded07edcf8",
+      "sha256": "82e3720266ba8ea09f656f52900c612e6373f69882d9aaf6a6fe774da5886624",
+      "bytes": 33119
     },
     {
       "source": "AI-part\\ai_guankoudingyi\\agent\\core.py",
@@ -831,30 +832,30 @@
     {
       "source": "AI-part\\ai_guankoudingyi\\agent\\doc_import.py",
       "target": "ui_vendor\\nozzle_agent\\agent\\doc_import.py",
-      "source_sha256": "0867cd2d743fef22998c0ba434e11cf719de54e84092af24877abf176cbe7ec9",
-      "sha256": "0867cd2d743fef22998c0ba434e11cf719de54e84092af24877abf176cbe7ec9",
-      "bytes": 10222
+      "source_sha256": "e13a4a86e7cb3f1c648b3a8ceddfb9af015aefd241151f056eef16ef233a0f03",
+      "sha256": "ddbf7eebfeb265f2153440df14489fd0187405cfea0230d5d01fad7ac894eedf",
+      "bytes": 16262
     },
     {
       "source": "AI-part\\ai_guankoudingyi\\agent\\doc_reader.py",
       "target": "ui_vendor\\nozzle_agent\\agent\\doc_reader.py",
-      "source_sha256": "55363651511eeab16afc8b719e402d5345e0f50a049acf0680c04306f343f788",
-      "sha256": "55363651511eeab16afc8b719e402d5345e0f50a049acf0680c04306f343f788",
-      "bytes": 16457
+      "source_sha256": "8cda1c76d3a47722ac657f24e888af950e5068dc784d141efc258ba233c532d5",
+      "sha256": "8cda1c76d3a47722ac657f24e888af950e5068dc784d141efc258ba233c532d5",
+      "bytes": 17843
     },
     {
       "source": "AI-part\\ai_guankoudingyi\\agent\\export.py",
       "target": "ui_vendor\\nozzle_agent\\agent\\export.py",
-      "source_sha256": "a2bc544155000b50944aaac11fc8a61ba436cc92621eb0340f54cd12d711d930",
-      "sha256": "a2bc544155000b50944aaac11fc8a61ba436cc92621eb0340f54cd12d711d930",
-      "bytes": 6894
+      "source_sha256": "59228d466606e987710808647099b8852ab2b306d705635cf5bab1ce4ecb552d",
+      "sha256": "d91142b711de4703eea2f84949f5fbe7b98815ae467022bdc49f5705ab338143",
+      "bytes": 13411
     },
     {
       "source": "AI-part\\ai_guankoudingyi\\agent\\glyph.py",
       "target": "ui_vendor\\nozzle_agent\\agent\\glyph.py",
-      "source_sha256": "c7eeb41926634027ffd2108021a1d4c61538663e7a820d6ef2830cf19b5da494",
-      "sha256": "c7eeb41926634027ffd2108021a1d4c61538663e7a820d6ef2830cf19b5da494",
-      "bytes": 5321
+      "source_sha256": "a6a5000daeacda0ce04bf653d9d5e4912b1fca7fe7bd6e0a14fb2b80b4ce3588",
+      "sha256": "a6a5000daeacda0ce04bf653d9d5e4912b1fca7fe7bd6e0a14fb2b80b4ce3588",
+      "bytes": 7365
     },
     {
       "source": "AI-part\\ai_guankoudingyi\\agent\\llm.py",
@@ -880,9 +881,9 @@
     {
       "source": "AI-part\\ai_guankoudingyi\\agent\\validator.py",
       "target": "ui_vendor\\nozzle_agent\\agent\\validator.py",
-      "source_sha256": "2454a4bef08143b3d17a80791e754c6b842e55a2c565b0f7f9d1bf10d36fd189",
-      "sha256": "2454a4bef08143b3d17a80791e754c6b842e55a2c565b0f7f9d1bf10d36fd189",
-      "bytes": 20759
+      "source_sha256": "0c84d93e139ae8ec93ec9315db35866428dc1fdb2d88017af29459ef31fd241d",
+      "sha256": "bd653f8338f848c3959428ff0ddaf151e92d11242fffa97abe6706a49da8a7b7",
+      "bytes": 21001
     },
     {
       "source": "AI-part\\ai_guankoudingyi\\app.py",
@@ -908,9 +909,9 @@
     {
       "source": "AI-part\\ai_guankoudingyi\\sdk\\dlp_client.py",
       "target": "ui_vendor\\nozzle_agent\\sdk\\dlp_client.py",
-      "source_sha256": "8aca0411ba7615dc86507ff30dbc6344b9c640b6f7a90fd6c7891edd74b6b1fc",
-      "sha256": "8aca0411ba7615dc86507ff30dbc6344b9c640b6f7a90fd6c7891edd74b6b1fc",
-      "bytes": 7677
+      "source_sha256": "b0855cbd8fa7a4868fe9c0c51455fa85aec610869e91304d2c82645f2f29be20",
+      "sha256": "8ca6334ea4b45ffc3774f7232fa56822afc082f5af8a634b125f56267adf1064",
+      "bytes": 9371
     },
     {
       "source": "AI-part\\ai_guankoudingyi\\serve.py",
@@ -929,9 +930,9 @@
     {
       "source": "AI-part\\ai_guankoudingyi\\server\\contract.py",
       "target": "ui_vendor\\nozzle_agent\\server\\contract.py",
-      "source_sha256": "3ad1249a579e6e3754602dcaf3963b06349a3a2948fbd2933f24e1718449acab",
-      "sha256": "3ad1249a579e6e3754602dcaf3963b06349a3a2948fbd2933f24e1718449acab",
-      "bytes": 8270
+      "source_sha256": "972abeb95b0758efc22922f823256ccd730f6e1f90e9d46fab80a02575b25664",
+      "sha256": "972abeb95b0758efc22922f823256ccd730f6e1f90e9d46fab80a02575b25664",
+      "bytes": 12710
     },
     {
       "source": "AI-part\\ai_guankoudingyi\\server\\docs_page.py",
@@ -950,16 +951,16 @@
     {
       "source": "AI-part\\ai_guankoudingyi\\server\\openapi.py",
       "target": "ui_vendor\\nozzle_agent\\server\\openapi.py",
-      "source_sha256": "619210af66a1bdbeaec03e6ddc2f1521af776f0d797d31000a5acbcbbbba63e6",
-      "sha256": "619210af66a1bdbeaec03e6ddc2f1521af776f0d797d31000a5acbcbbbba63e6",
-      "bytes": 11116
+      "source_sha256": "7bf3daab3cf04de310d37fd74843396b2c6026e91e56c9db242564207096c65a",
+      "sha256": "884618226ba7a374d5f5dad5d6deca2a4ec0faa99bfc5bd4b31220147ff62346",
+      "bytes": 15766
     },
     {
       "source": "AI-part\\ai_guankoudingyi\\server\\service.py",
       "target": "ui_vendor\\nozzle_agent\\server\\service.py",
-      "source_sha256": "5b649ee3c68f93419d423f9084377fa0d623302274a5f8f32e7c44acc656cdcb",
-      "sha256": "5b649ee3c68f93419d423f9084377fa0d623302274a5f8f32e7c44acc656cdcb",
-      "bytes": 12587
+      "source_sha256": "abf9a713b8d8138137d35bd1474a4e4f5393297c1569696f8c3e72e13a6b34ac",
+      "sha256": "000569f2118bdeed9c46079bfac5a3d0eac69a4dd492bff587847a36aac42a9c",
+      "bytes": 12608
     },
     {
       "source": "AI-part\\ai_guankoudingyi\\shell\\__init__.py",
@@ -1996,6 +1997,34 @@
       "source_sha256": "9db2350a7b60026b5d322bd30d71e2aefc3119730f2bd5dd044ec2f54d81c0c2",
       "sha256": "9db2350a7b60026b5d322bd30d71e2aefc3119730f2bd5dd044ec2f54d81c0c2",
       "bytes": 3066
+    },
+    {
+      "source": "AI-part\\ai_tiaojianshuru\\service.py",
+      "target": "ui_vendor\\condition_agent\\service.py",
+      "source_sha256": "babfa64020203126c91b43592a213f186d5564d04c27b61bcf781a37e18ac2e2",
+      "sha256": "babfa64020203126c91b43592a213f186d5564d04c27b61bcf781a37e18ac2e2",
+      "bytes": 13464
+    },
+    {
+      "source": "AI-part\\ai_guankoudingyi\\agent\\axial.py",
+      "target": "ui_vendor\\nozzle_agent\\agent\\axial.py",
+      "source_sha256": "6c4844a9748183f548fb168bc6902f0938fa3a2a75530586e3d62faad3f374c7",
+      "sha256": "4b13d81f52b872a99b4abe2c430a4ec1247634f741cf863aa47be7c5b215789b",
+      "bytes": 32516
+    },
+    {
+      "source": "AI-part\\ai_xiangmuguanli\\path_row.py",
+      "target": "ui_vendor\\project_agent\\path_row.py",
+      "source_sha256": "7382600dba03b549b26838af8aa102104f14b78d55bd84c520406cd7659f30d4",
+      "sha256": "7382600dba03b549b26838af8aa102104f14b78d55bd84c520406cd7659f30d4",
+      "bytes": 8504
+    },
+    {
+      "source": "AI-part\\ai_xiangmuguanli\\product_export.py",
+      "target": "ui_vendor\\project_agent\\product_export.py",
+      "source_sha256": "6bbaea2b06d0a06872e7eb2d142bdc6e1915ebe2b16ce54690ab6e42a3a3245e",
+      "sha256": "6bbaea2b06d0a06872e7eb2d142bdc6e1915ebe2b16ce54690ab6e42a3a3245e",
+      "bytes": 9546
     }
   ],
   "generated_adapters": [

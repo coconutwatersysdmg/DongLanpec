@@ -43,55 +43,113 @@ SRC_MANUAL = "manual"      # 用户在确认表里手敲的值，没有原文依
 #   某些参数在同一个表里由另一个开关参数决定要不要填，模板里该行默认值是空的，
 #   空着会让人以为是漏填（用户 2026-11-10 指出：外径就是这种情况）。
 #   工程表格的惯例是填 "/"（与 "-" 同义，param_spec._NA_TOKENS 也认它）。
-#   只在**该行自己没值**时补，绝不覆盖模板默认值或 PDF 解析值。
+#   开关为「否」时**无条件覆盖**（原版 funcs_cdt_input.py:5100 口径，2026-11-16 定版）；
+#   被覆盖的值留底在 row["na_prev"]，开关改回「是」原样还原。
 # 结构：(目标参数, 开关参数, 开关取这些值时不适用, 理由)
+_NA_SWITCH_OD = "是否以外径为基准*"
+_NA_NO = {"否", "n", "no", "false"}
+
 _NA_RULES = [
-    ("外径", "是否以外径为基准*", {"否", "n", "no", "false"},
+    # 原版口径（funcs_cdt_input.py:5099-5114）：开关为「否」时，
+    # 外径系列和外径**两个都**置「/」，且不看原来有没有值（2026-11-16 用户反馈：
+    # 只改了外径、漏了外径系列，而且有默认值时不肯覆盖，导致怎么切都不变「/」）
+    ("外径系列", _NA_SWITCH_OD, _NA_NO,
+     "「是否以外径为基准」为否 → 按公称直径（内径）计，外径系列不适用，本表不填"),
+    ("外径", _NA_SWITCH_OD, _NA_NO,
      "「是否以外径为基准」为否 → 按公称直径（内径）计，"
      "外径由程序按内径＋壁厚算出，本表不填"),
-    ("外径*", "是否以外径为基准*", {"否", "n", "no", "false"},
+    ("外径系列*", _NA_SWITCH_OD, _NA_NO,
+     "「是否以外径为基准」为否 → 按公称直径（内径）计，外径系列不适用，本表不填"),
+    ("外径*", _NA_SWITCH_OD, _NA_NO,
      "「是否以外径为基准」为否 → 按公称直径（内径）计，"
      "外径由程序按内径＋壁厚算出，本表不填"),
 ]
 
 
+# 「/」覆盖前的原样（开关改回「是」时逐字段还原用）
+# 注意不含 locked：那是本规则自己打的只读标记，还原时直接删，
+# 不能按快照恢复（否则还原后还挂着 locked，格子永远是灰的、改不了）
+_NA_PREV_KEYS = ("value", "raw", "source", "reason", "page",
+                 "status", "tpl_dash", "from_default", "tier")
+
+
 def _apply_na_rules(rows, revert=False):
-    """按 _NA_RULES 给「本来就不该填」的行补 "/"，返回改了几行。
+    """按 _NA_RULES 把「本来就不该填」的行置为 "/"，返回改了几行。
 
-    只认同一批 rows 里出现的开关参数（比如通用数据表的「是否以外径为基准*」）；
-    开关不存在或不是「否」时一律不动 —— 那种情况下外径是要真填的。
+    口径对齐原版条件输入（funcs_cdt_input.py:5099-5114）：
+    开关为「否」时**不管原来有没有值**（模板默认值、PDF 抽到的值都算），
+    外径系列和外径一律置「/」—— 留着旧值反而让人以为要填。
 
-    revert=True 是给界面用的：用户把开关从「否」改成「是」以后，
-    之前联动填的 "/" 要撤回成空，否则会留一个假值。
-    只撤自己填的那行（source == SRC_NA），人工改过的值不动。
+    两批数据都走这条规则：
+      - 换热器 → 通用数据页签（kv 行，无侧位）
+      - 容器   → 设计数据页签（无通用数据表，开关和两个外径参数都在这里）
+    开关和目标行都按 **name + side** 配对（多侧参数按侧各自判定）；
+    目标行找不到同侧开关时退回第一条，单侧参数就是这种情况。
+
+    revert=True 是给界面用的：开关从「否」改回「是」时，把置「/」的行
+    还原成被覆盖前的各个字段（原样存在 row["na_prev"] 里，含 status/
+    from_default 这些设计数据行用的键，只还原本来就有值的键）。
+
+    用户手填过的行（source == SRC_MANUAL）**同样覆盖**：原版
+    funcs_cdt_input.py:5100 写的是「不论导入的外径系列/外径或配置库是什么，
+    外径系列和外径均置为 "/"」，开关才是最终口径（2026-11-18 用户复现：
+    之前手改过一次外径系列，之后怎么切开关都不变「/」）。
+    界面层配套把这几个值格在开关为「否」时设为只读，免得用户白填。
     """
-    by_param = {}
+    first_by_name = {}
+    by_name_side = {}
     for r in rows:
-        by_param[(r.get("param") or "").strip()] = r
+        name = (r.get("param") or "").strip()
+        if not name:
+            continue
+        first_by_name.setdefault(name, r)
+        by_name_side.setdefault((name, r.get("side")), r)
 
     n = 0
     for target, switch, na_values, reason in _NA_RULES:
-        tgt = by_param.get(target)
-        sw = by_param.get(switch)
-        if not tgt or not sw:
-            continue
-        sw_val = (sw.get("value") or sw.get("default") or "").strip().lower()
-        should_na = sw_val in {v.lower() for v in na_values}
+        if switch not in first_by_name:
+            continue        # 本批数据没有这个开关 → 这条规则不适用
 
-        if should_na:
-            if (tgt.get("value") or "").strip():
-                continue      # 已经有值（模板默认 / PDF 解析 / 人工填），不动
-            tgt["value"] = "/"
-            tgt["source"] = SRC_NA
-            tgt["page"] = None
-            tgt["reason"] = reason
-            n += 1
-        elif revert and tgt.get("source") == SRC_NA:
-            tgt["value"] = (tgt.get("default") or "").strip()
-            tgt["source"] = SRC_DEFAULT
-            tgt["reason"] = ("PDF 未提及，已填模板默认值" if tgt["value"]
-                             else "PDF 未提及，模板无默认值，需人工填写")
-            n += 1
+        for tgt in rows:
+            if (tgt.get("param") or "").strip() != target:
+                continue
+            sw = by_name_side.get((switch, tgt.get("side"))) or first_by_name[switch]
+            sw_val = (sw.get("value") or sw.get("default") or "").strip().lower()
+            should_na = sw_val in {v.lower() for v in na_values}
+            cur = (tgt.get("value") or "").strip()
+
+            if should_na:
+                if cur == "/":
+                    tgt["locked"] = True    # 幂等：值已是「/」也要锁住
+                    continue                # 不用动也不用撤回
+                # 覆盖前整行留底，开关改回「是」时原样还原
+                prev = {k: tgt.get(k) for k in _NA_PREV_KEYS}
+                prev["__present__"] = [k for k in _NA_PREV_KEYS if k in tgt]
+                tgt["na_prev"] = prev
+                tgt["value"] = "/"
+                tgt["source"] = SRC_NA
+                tgt["page"] = None
+                tgt["reason"] = reason
+                tgt["locked"] = True    # 开关为「否」时这格不该填，界面据此只读
+                n += 1
+            elif revert:
+                tgt.pop("locked", None)
+                if tgt.get("source") != SRC_NA:
+                    continue        # 人改过的值不撤（也撤不动，没有 na_prev）
+                prev = tgt.pop("na_prev", None)
+                if prev:
+                    present = prev.pop("__present__", [])
+                    for k in _NA_PREV_KEYS:
+                        if k in present:
+                            tgt[k] = prev.get(k)
+                        else:
+                            tgt.pop(k, None)    # 覆盖时新加的键要清掉
+                else:
+                    tgt["value"] = (tgt.get("default") or "").strip()
+                    tgt["source"] = SRC_DEFAULT
+                    tgt["reason"] = ("PDF 未提及，已填模板默认值" if tgt["value"]
+                                     else "PDF 未提及，模板无默认值，需人工填写")
+                n += 1
     return n
 
 
@@ -131,17 +189,37 @@ def detect_form(pages):
     return None
 
 
-def table_names(form):
+def table_names(form, stage=None):
     """
     该型式下条件输入有哪几张表。
     顺序用户 2026-11-05 定的：产品标准 → 设计数据 → 通用数据 → 无损检测 → 涂漆数据
     （容器没有通用数据，4 表）。
+
+    stage = 设计阶段。用户 2026-11-15 定：**方案设计不显示「涂漆数据」**——
+    方案设计阶段基本不涉及涂漆规定，模板本身也是空的，摆一个空页签只会干扰。
+
+    注意默认是「显示」：只有明确等于「方案设计」才隐藏。
+    设计阶段为空（读不到元数据）时照常显示，宁可多一个页签，
+    也别让用户遇到"涂漆凭空消失"这种更难查的情况。
     """
     names = ["产品标准", "设计数据"]
     if form != FORM_VESSEL:
         names.append("通用数据")        # 容器没有通用数据（4 表 vs 5 表）
-    names += ["无损检测", "涂漆数据"]
+    names.append("无损检测")
+    if not hide_paint(stage):
+        names.append("涂漆数据")
     return names
+
+
+def hide_paint(stage):
+    """
+    这个设计阶段要不要藏掉「涂漆数据」页签。
+
+    PDF/库里可能写「详细工程设计」，抽取层会归一成「详细设计」；
+    方案设计同理可能是「方案设计」四个字。这里只认「方案设计」，
+    其余（含空值、未知写法）一律显示。
+    """
+    return (stage or "").strip() == "方案设计"
 
 
 def _load_template():
@@ -695,6 +773,13 @@ def merge_design_defaults(rows, pform=None, form=None, file_info=None):
     # 排序依据优先用库里的「设计数据参数顺序模板表」（按类型/型式挑模板），
     # 挑不到才退回参数 ID 顺序。
     proposal.sort_rows(rows, param_order_map(form=form, pform=pform))
+
+    # 容器没有通用数据表，「是否以外径为基准*」就在设计数据里 —— 开关=否时
+    # 外径系列*/外径* 同样要置「/」（原版 funcs_cdt_input.py:5414-5424）。
+    # 换热器设计数据里没有这个开关，调用是空转。
+    n_na = _apply_na_rules(rows)
+    if n_na:
+        note = (note + "；按「是否以外径为基准」置「/」%d 项" % n_na).lstrip("；")
     return rows, note
 
 
@@ -788,6 +873,11 @@ def build_general_rows(pages, form=None):
         else:
             row["reason"] = "PDF 未提及，已填模板默认值"
         rows.append(row)
+
+    # 固定选项参数归一（焊后热处理多选、外径系列、是/否开关…）：
+    # 规则/模型从 PDF 抄回来的「管侧」「英制」「Yes」在这里收拢成登记值，
+    # 表格里直接落在下拉框的选项内（2026-11-18 用户要求）
+    ps_mod.normalize_option_rows(rows, form)
 
     _apply_na_rules(rows)
 

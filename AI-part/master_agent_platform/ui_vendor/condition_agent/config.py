@@ -30,8 +30,11 @@ DOCS_DIR = os.path.join(PROJECT_ROOT, "docs", "01-管壳式热交换器-输入�
 # ---------- 产品拆分目录 ----------
 # 项目管理 Agent 把整份项目文件按产品拆成小 PDF 后，存在这里。
 # 条件输入 Agent 进入时扫这个目录，恢复"本项目的产品清单"，逐个处理。
-DEFAULT_PRODUCT_DIR = os.path.join(
-    PROJECT_ROOT, "agent_assistant", "output", "split_demo")
+# 2026-11-15：项目管理侧确认后会自动导出「小 PDF + 同名 json（含设计阶段）」，
+# 输出到 agent_assistant/output/split；老目录 split_demo 作为演示数据兜底。
+_SPLIT_DIR = os.path.join(PROJECT_ROOT, "agent_assistant", "output", "split")
+_DEMO_DIR = os.path.join(PROJECT_ROOT, "agent_assistant", "output", "split_demo")
+DEFAULT_PRODUCT_DIR = _SPLIT_DIR if os.path.isdir(_SPLIT_DIR) else _DEMO_DIR
 # 允许用环境变量覆盖（跳转时项目管理侧可能传不同目录）
 PRODUCT_DIR = os.environ.get("CONDITION_PRODUCT_DIR") or DEFAULT_PRODUCT_DIR
 

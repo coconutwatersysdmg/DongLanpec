@@ -157,6 +157,14 @@ DB = {
 
 OUT_DIR = os.path.join(BASE_DIR, "output")
 
+# ---------- 项目保存路径（本地落库根目录） ----------
+# 核对窗里「项目保存路径」的默认值，优先级：
+#   1) 上次用过的（QSettings 记的，用户改一次就记住）
+#   2) 库「项目需求表」最近一个项目用的父目录（跟老习惯一致）
+#   3) 本常量（写死一个固定目录；留空则用当前用户桌面）
+# 项目文件夹会建在它下面：{这里}\{业主名称}_{项目名称}\
+DEFAULT_PROJECT_ROOT = ""
+
 
 def ensure_dirs():
     os.makedirs(OUT_DIR, exist_ok=True)

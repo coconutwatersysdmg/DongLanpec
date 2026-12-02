@@ -38,8 +38,10 @@ CANVAS = (24, 32)           # 归一化画布（宽, 高）
 MASK_FRAC = 0.76            # 圈内取字半径 = 气泡半径 × 该系数
 MIN_SCORE = 0.62            # 低于此值不返回结果
 PAIR_PENALTY = 0.03         # 双字相对单字的小罚分
+TIE_MARGIN = 0.03           # 分差在这个范围内算平手，交给孔洞数裁决
 
 _tmpl: dict = {}
+_holes: dict = {}
 
 
 def _canvas(img: np.ndarray):
@@ -84,6 +86,45 @@ def _best(ch: str, canvas) -> float:
     return max([_iou(canvas, t) for t in _templates(ch)] or [0.0])
 
 
+def _hole_count(b: np.ndarray) -> int:
+    """笔画围出的闭合白洞个数：8 是 2 个，0/6/9 是 1 个，2/3/5/7 是 0 个。
+
+    圈里的字只有 12~14 px 高，缩到这个尺寸后形状糊得很像——样张里 ② 的「2」和
+    「8」IoU 只差 0.002，纯比形状分不开，只能靠拓扑特征。孔洞数糊不掉。
+    """
+    cnts, hier = cv2.findContours(b.astype(np.uint8), cv2.RETR_CCOMP,
+                                  cv2.CHAIN_APPROX_SIMPLE)
+    if hier is None:
+        return 0
+    return int(sum(1 for h in hier[0] if h[3] != -1))
+
+
+def _template_holes(ch: str) -> int:
+    """字模板的孔洞数，取各字体的众数。
+
+    个别字体有个性：Consolas 的「0」带斜杠，孔洞算出来是 2；取最大值会把
+    整个「0」带偏，取众数才稳（其余七种字体都是 1）。
+    """
+    if ch in _holes:
+        return _holes[ch]
+    counts: dict = {}
+    for f in FONTS:
+        try:
+            font = ImageFont.truetype(os.path.join(FONT_DIR, f), 64)
+        except Exception:
+            continue
+        im = Image.new("L", (140, 100), 255)
+        ImageDraw.Draw(im).text((15, 10), ch, font=font, fill=0)
+        n = _hole_count((np.array(im) < 150).astype(np.uint8))
+        counts[n] = counts.get(n, 0) + 1
+    _holes[ch] = max(counts, key=lambda k: (counts[k], -k)) if counts else 0
+    return _holes[ch]
+
+
+def _holes_of(text: str) -> int:
+    return sum(_template_holes(c) for c in text)
+
+
 def ink(gray: np.ndarray):
     """圈内的字迹（圆环已切掉），返回裁到笔画外框的小图。"""
     h, w = gray.shape
@@ -126,6 +167,14 @@ def read(gray: np.ndarray) -> tuple:
         return "", 0.0
     cands.sort(reverse=True)
     score, text = cands[0]
+    # 分咬得很近时用孔洞数破平手（「2」/「8」这类只差两个洞的）。只在平手区里
+    # 挑，不动已明显领先的那个——否则给 '0' 扣分反而会把它压到 MIN_SCORE 以下。
+    close = [(s, t) for s, t in cands if s >= score - TIE_MARGIN]
+    if len(close) > 1:
+        want = _hole_count(sub)
+        exact = [(s, t) for s, t in close if _holes_of(t) == want]
+        if exact:
+            score, text = exact[0]
     if score < MIN_SCORE:
         return "", float(score)
     return text, float(score)

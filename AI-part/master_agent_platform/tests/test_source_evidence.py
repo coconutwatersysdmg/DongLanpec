@@ -8,10 +8,12 @@ import re
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import fitz
 from platform_core.source_evidence import (bind_condition_sources, field_evidence,
     product_reference, file_digest, match_material_chunk)
+from platform_core.evidence_locator import project_sources
 
 
 class EvidenceFixture:
@@ -32,6 +34,31 @@ class EvidenceFixture:
 
 
 class SourceEvidenceTests(EvidenceFixture, unittest.TestCase):
+    def test_project_field_marks_only_the_recorded_file_page_and_value(self):
+        fields = {'name': dict(file=self.pdf.name, page=2, original='Recorded page 2', snippet='Extracted')}
+        data = dict(self.data, sources=[self.source])
+        record = dict(name='Normalized value')
+        refs = project_sources(record, fields, data['sources'])
+        selected = dict(record, _selected_field='name', _field_evidence=refs)
+        evidence = field_evidence(data, selected)
+        self.assertEqual(evidence['page'], 2)
+        self.assertTrue(evidence['bbox'])
+        self.assertEqual(field_evidence(data, dict(selected, name='Edited'))['kind'], 'missing')
+        wrong_file = dict(name=dict(fields['name'], file='some-other.pdf'))
+        self.assertEqual(project_sources(record, wrong_file, data['sources']), {})
+
+    def test_evidence_button_lookup_defers_pdf_content_validation(self):
+        with patch('platform_core.source_evidence.file_digest') as checked:
+            self.assertEqual(field_evidence(self.data, self.row, verify=False)['kind'], 'document')
+            checked.assert_not_called()
+        self.pdf.write_bytes(b'replaced')
+        self.assertEqual(field_evidence(self.data, self.row)['kind'], 'invalid')
+
+    def test_condition_mark_stays_on_its_recorded_page(self):
+        evidence = field_evidence(self.data, dict(self.row, param='record', value='Recorded page 1'))
+        self.assertEqual(evidence['page'], 2)
+        self.assertIsNone(evidence['bbox'])
+
     def test_missing_row_and_missing_file_do_not_fall_back_to_product_pdf(self):
         for row in (None, {}, dict(value='3.2', page=2), dict(value='', source_path=str(self.pdf), page=2)):
             value = field_evidence(self.data, row)

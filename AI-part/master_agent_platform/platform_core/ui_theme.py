@@ -462,6 +462,7 @@ class ResizableCard(QFrame):
         super().__init__()
         self.setObjectName('assistantBubble')
         self.content, self.user_sized = content, False
+        self.in_workspace = False
         self.expanded_height = height
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout = QVBoxLayout(self)
@@ -489,10 +490,22 @@ class ResizableCard(QFrame):
         layout.addWidget(self.handle)
         self.toggle.toggled.connect(self.set_expanded)
         self.set_content_height(height)
-    def set_content_height(self, height):
-        self.expanded_height = max(300, min(4000, int(height)))
-        self.content.setFixedHeight(self.expanded_height)
+    def set_content_height(self, height, minimum=300):
+        self.expanded_height = max(minimum, min(4000, int(height)))
+        if not self.in_workspace:
+            self.content.setFixedHeight(self.expanded_height)
         self.updateGeometry()
+
+    def set_workspace_mode(self, active):
+        self.in_workspace = active
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding if active else QSizePolicy.Fixed)
+        self.layout().setStretch(1, int(active))
+        if active:
+            self.content.setMinimumHeight(0)
+            self.content.setMaximumHeight(16777215)
+        else:
+            self.set_content_height(self.expanded_height)
+        self.set_expanded(self.toggle.isChecked())
     def resize_content(self, delta):
         self.user_sized = True
         self.set_content_height(self.expanded_height+delta)
@@ -505,7 +518,7 @@ class ResizableCard(QFrame):
         self.enlarge.setText('还原' if large else '放大')
     def set_expanded(self, expanded):
         self.content.setVisible(expanded)
-        self.handle.setVisible(expanded)
-        self.enlarge.setVisible(expanded)
+        self.handle.setVisible(expanded and not self.in_workspace)
+        self.enlarge.setVisible(expanded and not self.in_workspace)
         self.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
         self.updateGeometry()

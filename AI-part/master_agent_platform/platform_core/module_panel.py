@@ -90,10 +90,11 @@ class ModulePanel(EvidencePanel):
         if self.job: self.status.setText("正在载入产品数据和模块服务…")
 
     def launch(self, path):
+        has_embedded_editor = any(not session.get("standalone") for session in self.sessions)
         self.windows.show()
-        self.setMaximumHeight(16777215)
-        self.setMinimumHeight(420)
         super().launch(path)
+        if not has_embedded_editor and self.sessions and not self.sessions[-1].get("standalone"):
+            self.editor_focus_requested.emit(True)
 
     def set_focus(self, active):
         """编辑器活动时收起说明行、状态行和产品预览，高度全部让给编辑器窗口。"""
@@ -182,3 +183,5 @@ class ModulePanel(EvidencePanel):
             self.windows.hide()
             self.setMaximumHeight(16777215)
             self.setMinimumHeight(340)
+        if not session.get("standalone") and not any(not item.get("standalone") for item in self.sessions):
+            self.editor_focus_requested.emit(False)

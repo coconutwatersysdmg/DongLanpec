@@ -184,16 +184,17 @@ class EmbeddedViewTests(unittest.TestCase):
                 if session.get("foreign"):
                     session["foreign"].setParent(None)
 
-    def test_tube_editor_uses_the_regular_scrollable_module_card(self):
+    def test_opening_another_module_keeps_the_current_card_height(self):
         with tempfile.TemporaryDirectory() as folder:
             panel = ModulePanel(Path(folder))
             focus_requests = []
             panel.editor_focus_requested.connect(focus_requests.append)
             try:
+                panel.setFixedHeight(610)
                 with patch("platform_core.evidence_ui.EvidencePanel.launch"):
                     panel.launch(Path(folder) / "context.json")
                 self.assertEqual(focus_requests, [])
-                self.assertEqual(panel.minimumHeight(), 420)
+                self.assertEqual(panel.minimumHeight(), 610)
             finally:
                 panel.timer.stop()
                 panel.close()

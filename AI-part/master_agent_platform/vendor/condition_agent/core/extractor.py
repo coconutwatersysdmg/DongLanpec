@@ -63,16 +63,33 @@ SYSTEM_PROMPT = """你是压力容器设计院的数据录入员。从工程文�
 - 表头里的"项目文件号""专业文件号""业主文件号""设计阶段"不是参数，跳过。"""
 
 
-def _build_prompt(available_names):
-    lst = "、".join(available_names)
-    return SYSTEM_PROMPT % lst
+OPTION_SECTION = """
+
+以下参数的取值**必须落在给定选项内**（界面上是下拉框，写别的值会报错）：
+%s
+
+- 原文写法与选项不一致时，改写成选项里的标准写法（例：管侧→管程、Yes→是、英制→英制系列）。
+- 标了「可多选」的参数可以选多个，用全角分号连接，如「管程；壳程」；只有一个就只写一个。
+- 原文只写「是/否」而该参数是多选（或反过来）时，不要硬凑，按选项里最接近的写法输出；
+  实在对不上就照原文抄，让界面提示人工确认。"""
+
+
+def _build_prompt(available_names, form=None):
+    base = SYSTEM_PROMPT % "、".join(available_names)
+    # 不把选项写进提示词，模型就照原文随便抄（「管侧」「Yes」「英制」），
+    # 落到下拉框里全是非法值（2026-11-18 用户要求）
+    lines = ps.option_prompt_lines(form)
+    if lines:
+        base += OPTION_SECTION % "\n".join("- " + ln for ln in lines)
+    return base
 
 
 # ------------------------------------------------------------------
 # 主入口
 # ------------------------------------------------------------------
 
-def extract(pages, meta_pages=None, file_name="", equipment=None, all_blocks=None):
+def extract(pages, meta_pages=None, file_name="", equipment=None, all_blocks=None,
+            form=None):
     """
     从一份文档的页面里抽取条件输入参数。
 
@@ -85,6 +102,10 @@ def extract(pages, meta_pages=None, file_name="", equipment=None, all_blocks=Non
     equipment    : 多设备文档里指定抽哪一台（位号 "OST-E-1901" 或序号 "1"）。
                    不传时默认取**第 1 台**，绝不跨设备拼接。
     all_blocks   : 外部已经切好的设备块（避免重复切），可选
+    form         : 产品类型（管壳式热交换器 / 卧式容器）。传了就按该类型把
+                   「焊后热处理」等固定选项参数的可选值写进提示词
+                   （2026-11-18：要让模型直接吐下拉框里的值）。
+                   拿不到传 None，提示词里按两套并集写。
 
     返回：
         {"items", "source", "note", "skipped",
@@ -148,7 +169,7 @@ def extract(pages, meta_pages=None, file_name="", equipment=None, all_blocks=Non
 
     if config.llm_enabled():
         try:
-            items, used = _extract_llm(text, pages)
+            items, used = _extract_llm(text, pages, form)
             if items:
                 # LLM 只回参数名+页码，不回行号。没有行号，evidence 的 y 带
                 # 收窄就是空的，"焊接接头系数 = 1" 会命中表头
@@ -251,23 +272,23 @@ def _post(payload):
                          timeout=config.LLM_TIMEOUT)
 
 
-def _extract_llm(text, pages):
+def _extract_llm(text, pages, form=None):
     params, _ = ps.load_dict()
     names = list(params.keys())
     last = None
     for model in config.LLM_MODEL_CANDIDATES:
         try:
-            return _call(text, names, model), model
+            return _call(text, names, model, form), model
         except _ModelUnavailable as e:
             last = e
     raise last or RuntimeError("所有候选模型均不可用")
 
 
-def _call(text, names, model):
+def _call(text, names, model, form=None):
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": _build_prompt(names)},
+            {"role": "system", "content": _build_prompt(names, form)},
             {"role": "user", "content": text},
         ],
         "temperature": 0,

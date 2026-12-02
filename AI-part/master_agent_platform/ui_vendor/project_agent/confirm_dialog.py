@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import evidence
 import schema
 import ui_msg
+from path_row import ProjectPathRow
 
 COLOR_OK = "#3B6D11"
 COLOR_WARN = "#854F0B"
@@ -217,6 +218,7 @@ class ConfirmDialog(QDialog):
         self._ev_shown = {}
 
         self.result_data = None
+        self.result_project_path = None     # 用户在弹窗里定下的项目保存路径
         self._source_path = source_path
         self._source_text = source_text or ""
         self._file_name = file_name or ""
@@ -274,6 +276,11 @@ class ConfirmDialog(QDialog):
         tip_row.addWidget(self.chk_empty)
 
         root.addLayout(tip_row)
+
+        # 本地落库位置（不是从文件识别出来的值，单独一行，不放进核对表）
+        self.path_row = ProjectPathRow(
+            folder_name_provider=self._project_folder_name, parent=self)
+        root.addWidget(self.path_row)
 
         root.addWidget(self._build_table(), 1)
 
@@ -409,6 +416,14 @@ class ConfirmDialog(QDialog):
                 return r
         return -1
 
+    def _project_folder_name(self):
+        """项目文件夹名 {业主名称}_{项目名称}，与主程序落库时的拼法一致。"""
+        owner = (self.data.get("业主名称") or "").strip()
+        name = (self.data.get("项目名称") or "").strip()
+        if not name:
+            return ""
+        return "%s_%s" % (owner, name) if owner else name
+
     def _on_item_changed(self, item):
         if self._loading or item.column() != COL_VALUE:
             return
@@ -418,6 +433,9 @@ class ConfirmDialog(QDialog):
             return
         field = name_item.data(Qt.UserRole)
         self.data[field] = (item.text() or "").strip()
+        # 业主名称/项目名称变了，项目文件夹名跟着变，预检提示要重算
+        if field in ("业主名称", "项目名称") and hasattr(self, "path_row"):
+            self.path_row.refresh_hint()
         # 防抖：连续输入时不要每次按键都查库校验
         self._validate_timer.start(350)
 
@@ -710,5 +728,13 @@ class ConfirmDialog(QDialog):
                 "还有 %d 处不合法、%d 项必填未填，请先处理完。"
                 % (len(self.errors), len(self.missing)))
             return
+        if not self.path_row.is_ok():
+            ui_msg.warn(self, "还差一个必填项",
+                        "请填写「项目保存路径」——产品文件夹会建在这个目录下面。")
+            self.path_row.edit.setFocus()
+            return
+        self.result_project_path = self.path_row.path()
+        from path_row import remember_root
+        remember_root(self.result_project_path)
         self.result_data = dict(self.data)
         self.accept()

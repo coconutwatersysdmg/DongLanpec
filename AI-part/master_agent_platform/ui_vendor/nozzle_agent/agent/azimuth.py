@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""从数据表 PDF 里把「管口方位图」抠出来，并识别端视图上的气泡位置与周向方位。
+"""从数据表 PDF 里把「管口方位图」抠出来，并按左视图（端视图）判管口的周向方位。
 
 为什么单独一个模块
 ------------------
@@ -13,15 +13,30 @@
 2. 定基准：Hough 找端视图的大圆（半径显著大于其它圆），得到圆心与半径。
 3. 找气泡：管口序号画成等大小的小圆圈（约 22 px 直径），按半径一致性筛。
 
-关于角度
+关于方位
 --------
-角度以**圆心**为原点、正上方为 0°、顺时针为正，与图纸习惯一致：
-`angle = atan2(dx, -dy)`，注意图像坐标 y 轴向下，所以是 `-dy`。
+按左视图（端视图）里管口的**朝向**给值，只有四个方向：
 
-**气泡位置 ≠ 管口位置。** 气泡只是标注，浮在接管旁边。样张里 ②③ 的气泡画在
-端视图右侧（极角约 125°），引线却指向正下方那根接管（实际 180°）。所以这里
-只给「气泡极角」作为初值，真实方位必须跟引线走或人工确认——`Bubble.angle`
-的名字就叫 angle 而不是 azimuth，避免下游误当成最终值。
+    正上 = 0      正右 = 90      正下 = 180      正左 = -90
+
+这是项目管口表的取值口径，不是连续角度。`Bubble.angle`（气泡相对圆心的极角）
+只用于复核，**不要当下游值用**：气泡是标注，浮在接管旁边，方向和管口未必一致。
+
+为什么不能"把引线延长到圆周取交点"
+----------------------------------
+第一版就是这么做的：气泡 → 引线 → 与圆周求交 → 交点的极角。样张 L1 算成 31°，
+实际应给 90°。原因是管口贴着筒体右上（约 45°）画出，但管子本身是**水平朝右**
+伸出的——交点极角描述的是"接在圆的哪个位置"，不是"管口朝哪边"。
+
+现在的判据（依次尝试，命中即停）
+--------------------------------
+1. 引线终点落在**竖直轴线**上（横向偏差 ≤ 0.3R、纵向 ≥ 0.8R）→ 0 或 180；
+2. 引线终点落在**水平轴线**上（纵向偏差 ≤ 0.3R、横向 ≥ 0.8R）→ 90 或 -90；
+3. 否则把引线方向反过来（引线由气泡指向设备，管口朝外）归到最近的
+   正方向，偏离超过 20° 就不采信——说明跟错了线，留空让人补。
+
+样张里 ②③ 的气泡画在右侧、引线水平，但管口是**朝下**的竖直接管，靠第 1 条
+判出 180°；L1~L4 靠第 3 条判出 90°；L5/L6 在下方立管侧面朝左，判 -90°。
 """
 from __future__ import annotations
 
@@ -55,8 +70,8 @@ class Bubble:
     crop: Optional[Image.Image] = None   # 圈内小图，便于人工复核
 
     # ---- 周向方位（推定值）----
-    azimuth: Optional[float] = None  # 管口周向方位，正上 0°、顺时针；判不出时为 None
-    method: str = ""                 # leader = 引线追到圆周；axis = 贴中心线；空 = 未定
+    azimuth: Optional[float] = None  # 0 / 90 / 180 / -90（正上、正右、正下、正左）
+    method: str = ""                 # axis-v / axis-h = 落在轴线上；leader = 按引线朝向；chained = 邻居继承
     confidence: float = 0.0
     end: Optional[Tuple[float, float]] = None   # 引线终点（像素），便于复核
 
@@ -65,7 +80,7 @@ class Bubble:
             "index": self.index,
             "label": self.label,
             "label_score": round(self.label_score, 2),
-            "bubble_angle_deg": round(self.angle, 1),
+            "bubble_angle_deg": round(self.angle, 1),   # 仅便于复核，不是方位
             "azimuth_deg": (round(self.azimuth, 1) if self.azimuth is not None else None),
             "method": self.method or "",
             "confidence": round(self.confidence, 2),
@@ -93,7 +108,7 @@ class AzimuthResult:
     def headline(self) -> str:
         if not self.ok:
             return "没找到管口方位图"
-        return (f"方位图（第 {self.page} 页）：端视图 Ø{self.radius * 2:.0f}px，"
+        return (f"方位图（第 {self.page} 页）：左视图 Ø{self.radius * 2:.0f}px，"
                 f"识别到 {self.count} 个管口序号")
 
     # ------------------------------------------------------------ 方位汇总
@@ -113,7 +128,7 @@ class AzimuthResult:
         """给 JSON 用的一层：按序号列出周向方位。"""
         return {
             "ok": True,
-            "view": "端视图（沿筒体轴线看；正上方 0°，顺时针为正）",
+            "view": "左视图（沿筒体轴线看）：正上 0、正右 90、正下 180、正左 -90",
             "source_page": self.page,
             "sheet": self.sheet,
             "center_px": [round(v, 1) for v in self.center],
@@ -303,6 +318,12 @@ def _fill_pct(gray: np.ndarray, x: float, y: float, r: float) -> float:
     return float((roi < 128).mean())
 
 
+# 给 agent/axial.py 复用。这两个是"圆圈怎么找、怎么判实心"的检测手段，
+# 与方位无关；主视图和左视图上的序号气泡是同一种画法，没必要抄一份。
+find_bubbles = _detect_bubbles
+solid_ratio = _fill_pct
+
+
 # ---------------------------------------------------------------- 引线追踪
 def _dark(gray: np.ndarray, x: float, y: float) -> bool:
     xi, yi = int(round(x)), int(round(y))
@@ -417,24 +438,6 @@ def _march(gray: np.ndarray, start: Tuple[float, float], direction: Tuple[float,
 
 
 
-def _line_hit_circle(p0: Tuple[float, float], direction: Tuple[float, float],
-                     center: Tuple[float, float], R: float) -> Optional[float]:
-    """直线 p0 + t·u 与端视图圆周的交点参数 t（取沿 u 方向最近的那个）。"""
-    ux, uy = direction
-    n = math.hypot(ux, uy) or 1.0
-    ux, uy = ux / n, uy / n
-    fx, fy = p0[0] - center[0], p0[1] - center[1]
-    b = 2.0 * (fx * ux + fy * uy)
-    c = fx * fx + fy * fy - R * R
-    disc = b * b - 4 * c
-    if disc < 0:
-        return None
-    root = math.sqrt(disc)
-    ts = [(-b - root) / 2.0, (-b + root) / 2.0]
-    ts = [t for t in ts if t > 0]
-    return min(ts) if ts else None
-
-
 def _ink_along(gray: np.ndarray, p0: Tuple[float, float], direction: Tuple[float, float],
                length: float) -> float:
     """沿方向采样，返回有墨迹的占比。虚线会有空档，所以看比例不看连续性。"""
@@ -452,130 +455,134 @@ def _ink_along(gray: np.ndarray, p0: Tuple[float, float], direction: Tuple[float
     return hit / total if total else 0.0
 
 
-def _best_direction(gray: np.ndarray, p0: Tuple[float, float], base: Tuple[float, float],
-                    center: Tuple[float, float], R: float):
-    """在基准方向 ±12° 内微调，取「延长到圆周且沿途墨迹最多」的那条。
+# ---------------------------------------------------------------- 四方向判定
+# 管口只朝上下左右四个方向。顺序即 JSON 里的取值口径：正上 0、正右 90、
+# 正下 180、正左 -90（左用负数，不用 270，跟项目管口表一致）。
+QUADRANTS = ((0.0, (0.0, -1.0)), (90.0, (1.0, 0.0)),
+             (180.0, (0.0, 1.0)), (-90.0, (-1.0, 0.0)))
 
-    Hough 给的线段只有十几像素长，方向误差几度，延长 60 px 之后偏差就
-    有十几度（样张 L1 一次算成 17°，实际 45° 左右）。这里按墨迹投票把方向
-    修正回来，同时把「两根不相干的线碰巧共线」的情况筛掉（墨迹占比很低）。
+# 方向偏离最近正方向超过这个角度就不采信：说明跟到的不是管口轴线
+# （样张里 ③ 跟到了旁边一条斜线，偏离 30°）。
+_MAX_DEV = 20.0
+
+
+def _snap_quadrant(dx: float, dy: float) -> Tuple[float, float]:
+    """方向 -> (最近的方位角, 偏离角度)。"""
+    n = math.hypot(dx, dy) or 1.0
+    dx, dy = dx / n, dy / n
+    best_ang, best_dev = 0.0, 999.0
+    for ang, (ux, uy) in QUADRANTS:
+        dot = max(-1.0, min(1.0, dx * ux + dy * uy))
+        dev = math.degrees(math.acos(dot))
+        if dev < best_dev:
+            best_ang, best_dev = ang, dev
+    return best_ang, best_dev
+
+
+def _refine(gray: np.ndarray, b: Bubble, ux: float, uy: float,
+            R: float, span: float = 12.0) -> Tuple[float, float, float]:
+    """在基准方向 ±span 内按墨迹投票微调，返回 (得分, dx, dy)。
+
+    Hough 给出的线段只有十几像素长，方向误差几度，延长到 100 px 之后偏差
+    就有十几度——样张 L1 一条基本水平的引线，原始方向是 (-0.99, -0.14)。
     """
-    best = None
-    for k in range(-24, 25):                 # 0.5° 一步
+    best = (-1.0, ux, uy)
+    for k in range(-int(span / 0.5), int(span / 0.5) + 1):
         a = math.radians(k * 0.5)
-        ca, sa = math.cos(a), math.sin(a)
-        dx = base[0] * ca - base[1] * sa
-        dy = base[0] * sa + base[1] * ca
-        t = _line_hit_circle(p0, (dx, dy), center, R)
-        if t is None or t > 2.4 * R:
-            continue
-        score = _ink_along(gray, p0, (dx, dy), t)
-        if best is None or score > best[0]:
-            best = (score, dx, dy, t)
+        dx = ux * math.cos(a) - uy * math.sin(a)
+        dy = ux * math.sin(a) + uy * math.cos(a)
+        sc = _ink_along(gray, (b.x, b.y), (dx, dy), 1.8 * R)
+        if sc > best[0]:
+            best = (sc, dx, dy)
     return best
 
 
+def _leader_end(gray: np.ndarray, b: Bubble, dx: float, dy: float,
+                fx: float, fy: float, bubbles: List[Bubble],
+                center: Tuple[float, float], R: float) -> Optional[Tuple[float, float]]:
+    """沿引线走到尽头（不要求碰到圆周）。
 
-def _try_axis(gray: np.ndarray, b: Bubble, bubbles: List[Bubble],
-              center: Tuple[float, float], R: float) -> bool:
-    """引线落在竖直中心线上就认 0°/180°；落在别处一律不认。"""
-    cx, cy = center
-    for seg in _leader_candidates(gray, b, reach=max(1.6 * R, 90.0), center=center):
-        end, _ = _march(gray, (seg[1], seg[2]), (seg[3], seg[4]), bubbles, center, R,
-                        self_b=b, spread=1.0, gap_tol=9.0)
-        if end is None:
-            continue
-        if abs(end[0] - cx) <= 16 and abs(end[1] - cy) > 0.9 * R:
-            b.end = end
-            b.azimuth = 180.0 if end[1] > cy else 0.0
-            b.method, b.confidence = "axis", 0.5
-            return True
-    return False
+    起点试两个：气泡边缘、Hough 线段的远端。②③ 这种两个气泡并排、引线从
+    边上起笔的，从气泡边缘走会当场断掉，从线段远端走才到得了接管。
+    """
+    n = math.hypot(dx, dy) or 1.0
+    sx, sy = b.x + dx / n * (b.r + 1), b.y + dy / n * (b.r + 1)
+    e1, _ = _march(gray, (sx, sy), (dx, dy), bubbles, center, R,
+                   self_b=b, spread=1.5, gap_tol=11.0)
+    e2, _ = _march(gray, (fx, fy), (dx, dy), bubbles, center, R,
+                   self_b=b, spread=1.5, gap_tol=11.0)
+
+    def far(e):
+        return -1.0 if not e else math.hypot(e[0] - b.x, e[1] - b.y)
+
+    return e1 if far(e1) >= far(e2) else e2
 
 
 def _resolve(gray: np.ndarray, bubbles: List[Bubble], center: Tuple[float, float], R: float) -> None:
-    """给每个气泡定出周向方位。判不出就留 None，绝不瞎填。
+    """给每个气泡定出周向方位（0 / 90 / 180 / -90）。判不出就留 None，绝不瞎填。
 
-    思路：气泡是**引线的尾巴**，把这条线延长到端视图圆周，交点就是接管位置
-    （图纸就是这么标的）。所以只要方向对，角度就准。
-
-    一条气泡附近往往有好几条线（管子轮廓、中心线、相邻气泡的引线），所以
-    候选不止一条：每条都在 ±12° 内微调、延长到圆周，谁沿途墨迹最多用谁。
+    三步，命中即停：终点落在竖直轴线上（0/180）→ 落在水平轴线上（90/-90）→
+    按引线反方向归到最近的正方向。为什么最后一步要用「反方向」：引线从气泡
+    画向设备，管口则朝外，方向正好相反。
     """
     cx, cy = center
     for b in bubbles:
-        # 气泡画在设备下方的一排（样张 ②③），引线是水平点划线、指到筒体轴线，
-        # 延长线根本交不到圆周上。这种情况先按「轴线法」判 180°，再去试引线——
-        # 反过来的话，它们会被更靠右那条斜引线带跑（③ 曾算成 131°）。
-        if b.y - cy > 0.9 * R and _try_axis(gray, b, bubbles, center, R):
-            continue
-
         best = None
         for seg in _leader_candidates(gray, b, reach=max(1.6 * R, 90.0), center=center):
-            got = _best_direction(gray, (seg[1], seg[2]), (seg[3], seg[4]), center, R)
-            if got is None:
-                continue
-            if best is None or got[0] > best[0][0]:
-                best = (got, seg)
-        if best is not None and best[0][0] >= 0.40:
-            (score, bx, by, t), seg = best
-            fx, fy = seg[1], seg[2]
-            n = math.hypot(bx, by) or 1.0
-            hx, hy = fx + bx / n * t, fy + by / n * t
-            b.end = (hx, hy)
-            b.azimuth = math.degrees(math.atan2(hx - cx, -(hy - cy))) % 360.0
-            b.method = "leader"
-            b.confidence = round(min(0.95, 0.45 + score * 0.7), 2)
+            n = math.hypot(seg[3], seg[4]) or 1.0
+            score, dx, dy = _refine(gray, b, seg[3] / n, seg[4] / n, R)
+            if best is None or score > best[0]:
+                best = (score, dx, dy, seg[1], seg[2])
+        if best is None:
             continue
 
-        # 没交到圆周：只有引线终点正好压在竖直中心线上时才认 0°/180°。
-        # 这类是「标注在设备下方、引线水平指到筒体轴线」的管口（样张的 ②③）。
-        # 横向落在轴线附近的不认——立管侧面的接管会被误判成 180°，
-        # 与其给个看着像的错值，不如留空让人填。
-        _try_axis(gray, b, bubbles, center, R)
+        score, dx, dy, fx, fy = best
+        end = _leader_end(gray, b, dx, dy, fx, fy, bubbles, center, R)
+        if end:
+            b.end = end
+        n = math.hypot(dx, dy) or 1.0
+        # 管口朝外：与引线方向相反
+        ang, dev = _snap_quadrant(-dx / n, -dy / n)
 
-    _axis_inherit(bubbles, center, R)
+        if end is not None:
+            on_v = abs(end[0] - cx) <= 0.30 * R and abs(end[1] - cy) >= 0.80 * R
+            on_h = abs(end[1] - cy) <= 0.30 * R and abs(end[0] - cx) >= 0.80 * R
+            if on_v:                                   # 竖直轴线：只看在上还是在下
+                b.azimuth = 180.0 if end[1] > cy else 0.0
+                b.method, b.confidence = "axis-v", 0.85
+                continue
+            if on_h:                                   # 水平轴线：只看在左还是在右
+                b.azimuth = 90.0 if end[0] > cx else -90.0
+                b.method, b.confidence = "axis-h", 0.85
+                continue
 
-    # 串联标注兜底：④①这种两个气泡贴在一起共用一根引线的，上面只会认出一个。
-    # 挨着的那个直接把邻座的方位接过来，置信度压低，免得看起来一样可信。
+        if score >= 0.35 and dev <= _MAX_DEV:
+            b.azimuth = ang
+            b.method = "leader"
+            # 墨迹占比高、方向贴轴，才敢给高置信度
+            b.confidence = round(min(0.90, 0.45 + score * 0.5 - dev / 100.0), 2)
+        # 偏离过大或没找到线：留 None，交给下面的邻居继承
+
+    # 串联标注兜底：④① 上下贴着共用一根引线、②③ 并排共用，只有其中一个
+    # 能被正确定位。挨着的那个把邻座的结论接过来，置信度压低。
+    #
+    # 挑邻座时**先看证据强弱再看远近**：③ 上方是 L4、左边是 ②，两边距离一样，
+    # 但 ② 是「引线落在竖直轴线上」判出来的，比 L4 的「按引线朝向」硬得多。
+    # 第一版只按列表顺序取第一个，③ 就接到了 L4 的 90°。
+    _rank = {"axis-v": 3, "axis-h": 3, "leader": 2, "chained": 1}
     for b in bubbles:
         if b.azimuth is not None:
             continue
-        for o in bubbles:
-            if o is b or o.azimuth is None:
-                continue
-            if math.hypot(b.x - o.x, b.y - o.y) <= 2.2 * b.r:
-                b.azimuth = o.azimuth
-                b.method, b.confidence = "chained", 0.45
-                b.end = o.end
-                break
-
-
-
-_RANK = {"axis": 2, "leader": 1, "pair": 0, "chained": 0, "": -1}
-
-
-def _axis_inherit(bubbles: List[Bubble], center: Tuple[float, float], R: float) -> None:
-    """设备下方那一排：只要有一个认出了「引线落到轴线」，同排的就跟它一致。
-
-    样张 ②③ 并排画在筒体下方，共用一根水平点划线；这根线接在 ② 上，
-    ③ 拿到的只有一小段邻接边，自己算会被旁边的斜引线带跑（算成 131°）。
-    只对**圆下方**的气泡做这件事，L2/L4 那种贴在侧面但不该归到 180° 的不动。
-    """
-    for b in bubbles:
-        if b.y - center[1] <= 0.9 * R:
+        cands = [o for o in bubbles
+                 if o is not b and o.azimuth is not None
+                 and math.hypot(b.x - o.x, b.y - o.y) <= 2.2 * b.r]
+        if not cands:
             continue
-        if b.method == "axis":
-            continue
-        for o in bubbles:
-            if o is b or o.method != "axis":
-                continue
-            if math.hypot(b.x - o.x, b.y - o.y) > 2.2 * b.r:
-                continue
-            b.azimuth = o.azimuth
-            b.method, b.confidence = "axis", 0.4
-            b.end = o.end
-            break
+        o = max(cands, key=lambda o: (_rank.get(o.method, 0),
+                                      -math.hypot(b.x - o.x, b.y - o.y)))
+        b.azimuth = o.azimuth
+        b.method, b.confidence = "chained", 0.45
+        b.end = o.end
 
 
 def _read_labels(bubbles: List[Bubble]) -> None:
@@ -606,7 +613,7 @@ def analyze(pdf_path: str, page: Optional[int] = None, near: Optional[int] = Non
         with pdfplumber.open(pdf_path) as pdf:
             idx = (page - 1) if page else find_azimuth_page(pdf_path, near=near)
             if idx is None or idx < 0 or idx >= len(pdf.pages):
-                res.error = "这份文件里没有管口方位图（数据表末尾那张端视图不在这几页里）"
+                res.error = "这份文件里没有管口方位图（数据表下方那张左视图不在这几页里）"
                 return res
             pg = pdf.pages[idx]
             im = _largest_image(pg)
@@ -628,7 +635,7 @@ def analyze(pdf_path: str, page: Optional[int] = None, near: Optional[int] = Non
 
     big = _detect_big_circle(gray)
     if big is None:
-        res.error = "图里没找到端视图的大圆，无法确定基准圆心"
+        res.error = "图里没找到左视图的大圆，无法确定基准圆心"
         return res
     cx, cy, R = big
     res.center, res.radius = (cx, cy), R
@@ -678,20 +685,21 @@ def _collect_notes(res: AzimuthResult) -> List[str]:
     got = [b for b in res.bubbles if b.azimuth is not None]
     if got:
         notes.append(
-            f"{len(got)}/{len(res.bubbles)} 个序号已定出周向方位：引线追到端视图圆周的取圆周接点，"
-            "只有引线正好压在竖直中心线上时才认 0°/180°")
+            f"{len(got)}/{len(res.bubbles)} 个管口已定出周向方位：按左视图里管口的朝向归到"
+            "正上 0、正右 90、正下 180、正左 -90 四档")
     rest = [b for b in res.bubbles if b.azimuth is None]
     if rest:
         who = "、".join(b.label or f"#{b.index}" for b in rest)
-        notes.append(f"{who} 的引线没有落到圆周上（多数画在筒体下方的立管侧面），"
+        notes.append(f"{who} 的引线没跟到接管上（方向偏离正方向太多），"
                      "程序不猜，方位需人工补")
     return notes
 
 
 def render_overlay(res: AzimuthResult, scale: float = 2.0) -> Optional[Image.Image]:
-    """把检测结果画回图上：圆心十字、半径圈、每个气泡的射线与角度标注。
+    """把判定结果画回左视图上：四个正方向 + 每个管口按方向着色。
 
-    给界面用，让人一眼看出「算出来的角」和「接管实际朝向」差在哪。
+    用颜色而不是文字标：气泡挨得近（L1/L3、②③），写数字必然叠在一起。
+    颜色按方位分，右上角给图例，一眼能看出哪几个归到了同一档。
     """
     if res.image is None:
         return None
@@ -703,34 +711,49 @@ def render_overlay(res: AzimuthResult, scale: float = 2.0) -> Optional[Image.Ima
     cx, cy = int(cx * scale), int(cy * scale)
     R = int(res.radius * scale)
 
-    # 圆心十字 + 基准圈
+    # 圆心 + 基准圈
     cv2.drawMarker(arr, (cx, cy), (0, 0, 230), cv2.MARKER_CROSS, 26, 2)
     cv2.circle(arr, (cx, cy), R, (0, 0, 230), 2)
-    # 0° 基准线（正上）
-    cv2.line(arr, (cx, cy), (cx, cy - R - int(30 * scale)), (0, 0, 230), 1, cv2.LINE_AA)
 
+    # 四个正方向：短线 + 该方向的值（贴在圆周外侧一点，避开远处的气泡）
+    for val, (ux, uy) in QUADRANTS:
+        ex, ey = cx + int(ux * (R + 18 * scale)), cy + int(uy * (R + 18 * scale))
+        cv2.line(arr, (cx, cy), (ex, ey), (0, 0, 230), 1, cv2.LINE_AA)
+        tx, ty = cx + int(ux * (R + 30 * scale)), cy + int(uy * (R + 30 * scale))
+        text = f"{val:g}"
+        tw = 9 * len(text)
+        tx = min(max(4, tx - tw // 2), arr.shape[1] - tw - 4)
+        ty = min(max(12, ty + 5), arr.shape[0] - 6)
+        cv2.putText(arr, text, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45 * scale, (0, 0, 230), 1, cv2.LINE_AA)
+
+    # 每个气泡按判定结果着色（BGR）
+    palette = {0.0: (80, 170, 0), 90.0: (0, 140, 255),
+               180.0: (40, 40, 220), -90.0: (200, 90, 0)}
     for b in res.bubbles:
+        color = palette.get(b.azimuth, (140, 140, 140))
         bx, by = int(b.x * scale), int(b.y * scale)
-        cv2.circle(arr, (bx, by), int(b.r * scale) + 2, (255, 120, 0), 2)
-        cv2.line(arr, (cx, cy), (bx, by), (255, 120, 0), 1, cv2.LINE_AA)
+        cv2.circle(arr, (bx, by), int(b.r * scale) + 3, color, max(2, int(1.5 * scale)))
+        if b.end:      # 引线终点：判定依据落在这里，出问题先看它有没有压在接管上
+            cv2.drawMarker(arr, (int(b.end[0] * scale), int(b.end[1] * scale)),
+                           color, cv2.MARKER_TILTED_CROSS, int(6 * scale), 2)
 
-        # 角度标签放在气泡外侧（背离圆心那一侧），否则会压在圈上挡字；
-        # 贴边时翻到另一侧，不然 1200 宽的原图右边那几个数会被裁掉。
-        ux, uy = b.x - res.center[0], b.y - res.center[1]
-        n = math.hypot(ux, uy) or 1.0
-        off = (b.r + 6) * scale
-        lx = b.x * scale + ux / n * off
-        ly = b.y * scale + uy / n * off
-        text = f"{b.angle:.0f}"
-        tw, th = 9 * len(text), 11
-        lx = min(max(4, lx), arr.shape[1] - tw - 4)
-        ly = min(max(th + 2, ly), arr.shape[0] - 4)
-
-        # 先粗白后细色，等于给文字描一圈白边，压在线上也看得清
-        cv2.putText(arr, text, (int(lx), int(ly)), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.55 * scale, (255, 255, 255), max(2, int(3 * scale)), cv2.LINE_AA)
-        cv2.putText(arr, text, (int(lx), int(ly)), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.55 * scale, (0, 90, 200), 1, cv2.LINE_AA)
+    # 图例：右上角，别压在图上
+    legend = [("0", 0.0), ("90", 90.0), ("180", 180.0), ("-90", -90.0)]
+    pad, lh = int(8 * scale), int(15 * scale)
+    lw = int(62 * scale)
+    x0 = arr.shape[1] - lw - pad
+    y0 = pad
+    cv2.rectangle(arr, (x0 - pad, y0 - pad),
+                  (x0 + lw, y0 + lh * len(legend) + pad), (255, 255, 255), -1)
+    cv2.rectangle(arr, (x0 - pad, y0 - pad),
+                  (x0 + lw, y0 + lh * len(legend) + pad), (200, 200, 200), 1)
+    for i, (text, val) in enumerate(legend):
+        y = y0 + lh * i + int(11 * scale)
+        cv2.circle(arr, (x0 + int(7 * scale), y - int(4 * scale)), int(5 * scale),
+                   palette[val], -1)
+        cv2.putText(arr, text, (x0 + int(18 * scale), y), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45 * scale, (40, 40, 40), 1, cv2.LINE_AA)
 
     return Image.fromarray(cv2.cvtColor(arr, cv2.COLOR_BGR2RGB))
 
@@ -748,8 +771,9 @@ if __name__ == "__main__":
     if r.error:
         print("错误:", r.error)
     for b in r.bubbles:
-        print(f"  #{b.index:<2} x={b.x:7.1f} y={b.y:7.1f} r={b.r:4.1f} "
-              f"极角={b.angle:6.1f}° 距圆心={b.dist:6.1f}")
+        print(f"  #{b.index:<2} {b.label or '?':<4} "
+              f"x={b.x:7.1f} y={b.y:7.1f} 方位={('—' if b.azimuth is None else f'{b.azimuth:g}'):>4} "
+              f"({b.method or '未定'})")
     for n in r.notes:
         print(" -", n)
     print(json.dumps(r.as_dict(), ensure_ascii=False, indent=2)[:400])

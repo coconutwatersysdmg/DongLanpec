@@ -6,13 +6,19 @@
 
     cli = NozzleClient("http://127.0.0.1:8765", token="xxx")
     payload = cli.parse("数据表.pdf")
+    print(payload["units"])          # {'公称尺寸': 'DN', '压力等级': 'PN'}
     for n in payload["nozzles"]:
-        print(n["code"], n["name_cn"], n["azimuth_deg"])
+        size = n["公称尺寸"]          # {'值': '200', '单位': 'DN'}
+        print(n["管口代号"], n["管口功能"], size["值"], size["单位"], n["周向方位"],
+              n["管口所属元件"], n["轴向定位基准"], n["轴向定位距离"])
 
     # 批量
     out = cli.batch(["a.pdf", "b.pdf"])
     for r in out["results"]:
         print(r["file"], r["ok"])
+
+三个方法都返回业务数据本身，不套 `ok / request_id` 外壳。连回环地址时
+自动绕开 `http_proxy`，公司电脑上配了代理也不会把本机请求截走。
 
 失败抛 `ApiError`，带 `code` / `message` / `hint` / `status`，可以直接判 `code`
 做分支（见 server/contract.py 里的错误码表）。
@@ -62,16 +68,23 @@ class NozzleClient:
         self.timeout = timeout
 
     # ------------------------------------------------------------ 元信息
+    # 这三个方法都返回「业务数据」本身，不套外层信封（ok / request_id / elapsed_ms），
+    # 和 parse 保持一致：调用方拿到的永远是同一层的东西。
     def health(self) -> Dict[str, Any]:
-        return self._call("GET", "/health", auth=False)
+        """服务与依赖状态。`ok` 为 False 说明核心依赖缺失（读表靠 pdfplumber）。"""
+        return self._call("GET", "/health", auth=False)["data"]
 
     def schema(self) -> Dict[str, Any]:
-        return self._call("GET", "/v1/schema")
+        """字段字典：17 个字段、`units` 口径体系、参数与错误码。"""
+        return self._call("GET", "/v1/schema")["data"]
 
     # ------------------------------------------------------------ 解析
     def parse(self, pdf_path: str, *, page: Optional[int] = None,
               with_azimuth: bool = True) -> Dict[str, Any]:
-        """解析一份本地 PDF，返回载荷（`dlp.nozzle-list/2`）。"""
+        """解析一份本地 PDF，返回载荷（`dlp.nozzle-list/6`）。
+        每行 17 个中文键：序号 / 管口代号 / 管口功能 / 公称尺寸 …，顺序固定。
+        `公称尺寸` 与 `压力等级` 是 {"值", "单位"}，其余是字符串。
+        """
         with open(pdf_path, "rb") as f:
             data = f.read()
         return self.parse_bytes(data, os.path.basename(pdf_path),
@@ -108,7 +121,8 @@ class NozzleClient:
     # ------------------------------------------------------------ 内部
     def _call(self, method: str, path: str, *, body: Optional[bytes] = None,
               ctype: Optional[str] = None, auth: bool = True) -> Dict[str, Any]:
-        req = urllib.request.Request(self.base_url + path, method=method)
+        url = self.base_url + path
+        req = urllib.request.Request(url, method=method)
         if auth and self.token:
             req.add_header("Authorization", f"Bearer {self.token}")
         if body is not None:
@@ -116,7 +130,7 @@ class NozzleClient:
             req.add_header("Content-Type", ctype or "application/octet-stream")
 
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            with _opener(url).open(req, timeout=self.timeout) as r:
                 raw = r.read()
                 rid = r.headers.get("X-Request-Id", "")
         except urllib.error.HTTPError as e:
@@ -144,6 +158,19 @@ class NozzleClient:
 
 
 # ---------------------------------------------------------------- 工具
+# 本机服务不能走代理：企业环境常设 http_proxy 环境变量，urllib 会把
+# 127.0.0.1 的请求也丢给代理，结果是被代理返一页 502，看起来像服务挂了。
+# 只对回环地址禁用代理，连远端服务时仍按环境变量走。
+_LOOPBACK = ("localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]")
+
+
+def _opener(url: str):
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if host in _LOOPBACK or host.startswith("127."):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener()
+
+
 def _multipart(files: List[tuple]) -> tuple:
     """files: [(字段名, 文件名, 字节)]"""
     boundary = "----dlp" + uuid.uuid4().hex

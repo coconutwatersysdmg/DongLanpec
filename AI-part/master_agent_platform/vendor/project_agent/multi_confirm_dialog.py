@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import evidence
 import schema
 import ui_msg
+from path_row import ProjectPathRow
 from confirm_dialog import (
     EvidenceViewer,
     COLOR_OK, COLOR_WARN, COLOR_ERR, COLOR_MUTED,
@@ -106,6 +107,7 @@ class MultiProductDialog(QDialog):
 
         self.result_project = None
         self.result_products = None
+        self.result_project_path = None     # 用户在核对窗里定下的项目保存路径
 
         self._row_map = {}           # 行号 -> ("group", gidx) 或 ("field", gidx, 字段)
         self._loading = True
@@ -194,6 +196,12 @@ class MultiProductDialog(QDialog):
         tip_row.addWidget(self.chk_empty)
 
         root.addLayout(tip_row)
+
+        # 本地落库位置：不是从文件识别出来的值，所以不放进核对表；
+        # 也不跟提示文字挤一行（路径动辄七八十个字符）。
+        self.path_row = ProjectPathRow(
+            folder_name_provider=self._project_folder_name, parent=self)
+        root.addWidget(self.path_row)
 
         root.addWidget(self._build_table(), 1)
 
@@ -331,6 +339,20 @@ class MultiProductDialog(QDialog):
         self._rebuild()
         self._revalidate()
 
+    def _project_folder_name(self):
+        """
+        项目文件夹名：{业主名称}_{项目名称}。
+
+        跟原界面 `project_confirm_btn.save_project_to_db()` 的拼法一致
+        （`os.path.join(project_path, f"{owner}_{project_name}")`），
+        所以这里的预检结果跟真正落库时会建的目录名是同一个。
+        """
+        owner = (self.project.get("业主名称") or "").strip()
+        name = (self.project.get("项目名称") or "").strip()
+        if not name:
+            return ""
+        return "%s_%s" % (owner, name) if owner else name
+
     def _product_title(self, i, prod, n):
         tag = prod.get("设备位号") or "未识别位号"
         name = prod.get("产品名称") or "未识别名称"
@@ -398,6 +420,9 @@ class MultiProductDialog(QDialog):
         val = (item.text() or "").strip()
         if gidx < 0:
             self.project[field] = val
+            # 业主名称/项目名称决定项目文件夹名，改了就重算那句预检提示
+            if field in ("业主名称", "项目名称") and hasattr(self, "path_row"):
+                self.path_row.refresh_hint()
         else:
             self.products[gidx][field] = val
         self._validate_timer.start(350)
@@ -789,6 +814,15 @@ class MultiProductDialog(QDialog):
                 % (len(self._err_map), len(self._miss_set)))
             self._focus_first_problem()
             return
+        # 项目保存路径是落库的前提（项目文件夹要建在它下面），空着不放行
+        if not self.path_row.is_ok():
+            ui_msg.warn(self, "还差一个必填项",
+                        "请填写「项目保存路径」——产品文件夹会建在这个目录下面。")
+            self.path_row.edit.setFocus()
+            return
+        self.result_project_path = self.path_row.path()
+        from path_row import remember_root
+        remember_root(self.result_project_path)
         self.result_project = dict(self.project)
         self.result_products = [dict(p) for p in self.products]
         self.accept()

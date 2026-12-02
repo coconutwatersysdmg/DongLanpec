@@ -13,6 +13,8 @@ import time
 import uuid
 from pathlib import Path
 
+from .nozzle_data import FIELD_LABELS, normalize_nozzles
+
 
 def missing(value):
     return value is None or (isinstance(value, str) and not value.strip())
@@ -22,7 +24,7 @@ def field_key(row):
     return row.get("param", ""), row.get("side", "")
 
 
-def validate_rows(rows):
+def condition_rules():
     # Reuse the copied condition agent's actual enum, range and cross-field rules.
     # Loading only this package's pure rules avoids config/core namespace clashes.
     import importlib.util
@@ -46,11 +48,15 @@ def validate_rows(rows):
         sys.modules[package + ".config"] = config
         sys.modules[spec.name] = module
         exec(compile(source, str(root / "core" / "param_spec.py"), "exec"), module.__dict__)
-    module = sys.modules[package + ".param_spec"]
+    return sys.modules[package + ".param_spec"]
+
+
+def validate_rows(rows, form=None):
+    module = condition_rules()
     payload = [dict(param=r.get("param", ""), side=r.get("side", ""),
                     value="" if r.get("value") is None else str(r["value"]),
                     unit=r.get("unit", ""), status=r.get("status", "found")) for r in rows]
-    errors, warnings = module.validate(payload)
+    errors, warnings = module.validate(payload, form=form)
     for row in rows:
         row["errors"], row["warnings"] = [], []
     for name, values in (("errors", errors), ("warnings", warnings)):
@@ -65,6 +71,19 @@ def validate_rows(rows):
     return rows
 
 
+def validate_conditions(conditions, product=None):
+    form = (product or {}).get("产品类型") or conditions.get("form")
+    validate_rows(conditions.get("design_rows", []), form)
+    rules = condition_rules()
+    for row in conditions.get("gen_rows", []):
+        param = row.get("param")
+        if rules.option_spec(param, form):
+            value = row.get("value")
+            ok, reason, _ = rules.check_options("" if value is None else str(value), param, form)
+            row["errors"] = [] if ok else [reason]
+    return conditions
+
+
 class ReviewLoop:
     def __init__(self, check=None):
         self.check = check or (lambda: None)
@@ -76,7 +95,7 @@ class ReviewLoop:
         return bool(row.get("required") or "*" in str(row.get("param", "")) or explicit)
 
     @staticmethod
-    def _apply_candidates(rows, candidates, origin):
+    def _apply_candidates(rows, candidates, origin, form=None):
         changes = []
         for index, row in enumerate(rows):
             if row.get("review_origin") == "human":
@@ -96,7 +115,7 @@ class ReviewLoop:
                 candidate = found[0]
                 row.update(value=candidate["value"], status=candidate.get("status", "found"),
                            review_origin=origin, review_evidence=deepcopy(candidate), errors=[])
-                trial = validate_rows(deepcopy(rows))
+                trial = validate_rows(deepcopy(rows), form)
                 if trial[index].get("errors"):
                     row.clear()
                     row.update(before)
@@ -114,8 +133,10 @@ class ReviewLoop:
             events.append(dict(round=round_offset+len(events)+1, action=action, cycle_id=cycle_id,
                 started=stage_started, finished=dt.datetime.now(dt.timezone.utc).isoformat(),
                 duration_seconds=time.monotonic()-stage_clock, **values))
-        rows = (data.get("conditions") or {}).get("design_rows", [])
-        validate_rows(rows)
+        conditions = data.get("conditions") or {}
+        form = (data.get("product") or {}).get("产品类型") or conditions.get("form")
+        rows = conditions.get("design_rows", [])
+        validate_conditions(conditions, data.get("product"))
         events, changes, failures = [], [], []
         unresolved = [r for r in rows if missing(r.get("value")) or r.get("errors") or r.get("review_conflict")]
         if unresolved:
@@ -124,8 +145,8 @@ class ReviewLoop:
             try:
                 candidates = source_recheck(deepcopy(unresolved)) if source_recheck else []
                 candidates = candidates or []
-                validate_rows(candidates)
-                accepted = self._apply_candidates(rows, candidates, "source-recheck")
+                validate_rows(candidates, form)
+                accepted = self._apply_candidates(rows, candidates, "source-recheck", form)
                 changes.extend(accepted)
                 stage("recheck-product-sources", stage_started, stage_clock, searched_fields=len(unresolved),
                       candidate_count=len(candidates), accepted=accepted)
@@ -148,9 +169,9 @@ class ReviewLoop:
                     snapshot=data.get("foundation", {}).get("snapshot_sha256")))
         # A template cannot resolve contradictory document candidates.
         conflicted = {field_key(row) for row in rows if row.get("review_conflict")}
-        accepted = self._apply_candidates(rows, [r for r in defaults if field_key(r) not in conflicted], "scoped-template")
+        accepted = self._apply_candidates(rows, [r for r in defaults if field_key(r) not in conflicted], "scoped-template", form)
         changes.extend(accepted)
-        validate_rows(rows)
+        validate_rows(rows, form)
         stage("check-scoped-defaults-and-field-rules", stage_started, stage_clock, accepted=accepted)
         gaps = []
         for index, row in enumerate(rows):
@@ -168,19 +189,19 @@ class ReviewLoop:
                 candidates=conflict or [], target=dict(section="conditions", collection="design_rows", index=index, key="value")))
         # Other groups have no blanket requiredness. Explicit contracts may mark
         # individual rows required; absence alone must never stop the batch.
-        conditions = data.get("conditions") or {}
         for collection in ("std_rows", "gen_rows", "ndt_rows", "paint_rows"):
             for index, row in enumerate(conditions.get(collection, [])):
-                if "value" not in row or not missing(row.get("value")):
+                if not row.get("errors") and ("value" not in row or not missing(row.get("value"))):
                     continue
                 required = bool(row.get("required"))
                 gaps.append(dict(id="conditions:" + collection + ":" + str(index), module="conditions",
                     label=row.get("param", collection), side=row.get("side", ""), unit=row.get("unit", ""), value=row.get("value"),
-                    required=required, state="manual_review" if required else "deferred", reason="未取得值", errors=[],
+                    required=required, state="manual_review" if required else "deferred",
+                    reason="校验不通过" if row.get("errors") else "未取得值", errors=row.get("errors", []),
                     target=dict(section="conditions", collection=collection, index=index, key="value")))
         nozzle_data = (data.get("nozzles") or {}).get("data", {})
-        for index, nozzle in enumerate(nozzle_data.get("nozzles", [])):
-            for key, label in nozzle_data.get("field_labels", {}).items():
+        for index, nozzle in enumerate(normalize_nozzles(nozzle_data)):
+            for key, label in nozzle_data.get("field_labels", FIELD_LABELS).items():
                 if not missing(nozzle.get(key)):
                     continue
                 required = key in ("code", "dn")
@@ -238,17 +259,18 @@ class ReviewLoop:
                 section = section["data"]
             row = section[target["collection"]][target["index"]]
             row[target["key"]] = str(value).strip()
+            row.get("field_evidence", {}).pop(target["key"], None)
             row.update(review_origin="human", review_evidence=dict(value=str(value).strip(), reason=reason))
             if target["section"] == "conditions":
                 row.update(status="found", errors=[], tier="accept")
                 row.pop("review_conflict", None)
-        rows = (result.get("conditions") or {}).get("design_rows", [])
-        validate_rows(rows)
+        conditions = result.get("conditions") or {}
+        validate_conditions(conditions, result.get("product"))
         invalid = []
         for identity in answers:
             target = reviewed[identity]["target"]
-            if target["section"] == "conditions" and target["collection"] == "design_rows":
-                row = rows[target["index"]]
+            if target["section"] == "conditions":
+                row = conditions[target["collection"]][target["index"]]
                 if row.get("errors"):
                     invalid.append(row.get("param", "") + "：" + "；".join(row["errors"]))
         if invalid:

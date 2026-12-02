@@ -54,9 +54,12 @@ TIER_COLOR = {
 # 单文件提案
 # ------------------------------------------------------------------
 
-def build(items, source_file="", source_path="", source_type="", skipped=None):
+def build(items, source_file="", source_path="", source_type="", skipped=None,
+          form=None):
     """
     items: extractor.extract() 的 items
+    form:  产品类型（管壳式热交换器 / 卧式容器），决定「焊后热处理」是单选还是多选；
+           拿不到就传 None（校验用两套并集，少了误报也少了强约束）
     返回 rows 列表（已排序、已判定档位、已挂校验结果）
     """
     params, _ = ps.load_dict()
@@ -65,7 +68,19 @@ def build(items, source_file="", source_path="", source_type="", skipped=None):
     for it in items:
         pname = it.get("param")
         spec = params.get(pname) or {}
+        # 固定选项参数先归一：模型抄回来的「管侧」「Yes」「英制」这种写法
+        # 在抽取阶段就改成登记值，表格里直接落在下拉选项内（2026-11-18）
+        new_val, norm_note = ps.normalize_option_value(it.get("value"), pname, form)
+        if norm_note:
+            it = dict(it)                     # 别改调用方的 items
+            it["raw"] = it.get("raw") or it.get("value")
+            it["value"] = new_val
         tier, reason = _decide(it, spec)
+        if norm_note:
+            reason = ("%s；%s" % (reason, norm_note)) if reason else norm_note
+            # 「原文只写需要，按全部部位预填」这类是推断，不能当自动接受
+            if norm_note.startswith("推断"):
+                tier = TIER_CONFIRM
         rows.append({
             "param": pname,
             "side": it.get("side"),
@@ -124,6 +139,32 @@ def _decide(it, spec):
         if ps._num_equals_some(value, opts) is not None:
             return TIER_AUTO, "与系统选项一致（数值等价）"
         return TIER_CONFIRM, "不在系统登记的选项内"
+
+    # 外径系列：原版是下拉框，值在登记的系列里才算规范（2026-11-18）
+    # 这里不知道产品类型，用两套并集判"是不是个真系列"；强校验在弹窗里按类型做。
+    if it.get("param") in ps.OD_SERIES_PARAMS:
+        if value in ps.od_series_options():
+            return TIER_AUTO, "与系统选项一致"
+        if value in ("—", "-", "/"):
+            return TIER_CONFIRM, "「%s」按不适用 / 公式态处理，请确认" % value
+        return TIER_CONFIRM, "不在外径系列的可选值内（%s）" % " / ".join(
+            ps.od_series_options())
+
+    # 是/否开关（原版下拉框，只有两个值）：命中的直接可接受
+    if it.get("param") in ps.YES_NO_PARAMS:
+        if value in ps.YES_NO_OPTIONS:
+            return TIER_AUTO, "与系统选项一致"
+        return TIER_CONFIRM, "只接受 是/否，当前是「%s」" % value
+
+    # 多选参数（焊后热处理 / 管束防腐要求 / 表面处理位置，原版 CheckableComboBox）：
+    # 值用「；」连接，逐项都得是登记选项才敢自动接受（2026-11-18）
+    if it.get("param") in ps.MULTI_OPTIONS:
+        spec2 = ps.option_spec(it.get("param"))
+        parts = ps.split_multi(value)
+        opts2 = list(spec2[0]) if spec2 else []
+        if parts and all(p in opts2 for p in parts):
+            return TIER_AUTO, "与系统选项一致"
+        return TIER_CONFIRM, "多选项不在可选值内（%s）" % " / ".join(opts2)
 
     # 数值类：能转成数字就自动接受
     if ps.to_number(value) is not None:

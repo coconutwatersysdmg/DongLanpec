@@ -42,11 +42,11 @@ def main():
     context = UiContext(args.context)
     setup(context)
     if args.snapshot or args.probe: os.environ["QT_QPA_PLATFORM"] = "offscreen"
-    from PyQt5.QtCore import Qt, QTimer, QSignalBlocker, pyqtSignal
+    from PyQt5.QtCore import Qt, QTimer, QFileSystemWatcher, QSignalBlocker, pyqtSignal
     from PyQt5.QtGui import QColor
     from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
         QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView, QPushButton, QLabel,
-        QLineEdit, QPlainTextEdit, QDialog, QSplitter, QMessageBox, QFileDialog, QScrollArea, QToolButton)
+        QLineEdit, QPlainTextEdit, QDialog, QSplitter, QMessageBox, QFileDialog, QScrollArea, QToolButton, QComboBox)
     from platform_core.ui_theme import (enable_high_dpi, apply_theme, fit_initial_window, FlowLayout,
         scale_legacy_page, clamp_ui_scale)
     from platform_core.embedded_view import EmbeddedModuleView
@@ -68,10 +68,18 @@ def main():
             self.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
             self.horizontalHeader().setStretchLastSection(True)
             self.setAlternatingRowColors(True)
+            self.setWordWrap(True)
+            self.setTextElideMode(Qt.ElideNone)
+            self.setVerticalScrollMode(self.ScrollPerPixel)
             self.verticalHeader().setDefaultSectionSize(round(42*ui_scale))
             self.verticalHeader().setMinimumSectionSize(round(32*ui_scale))
             self.verticalHeader().setSectionResizeMode(QHeaderView.Interactive)
             self.setSelectionBehavior(self.SelectRows)
+            self.row_layout = QTimer(self)
+            self.row_layout.setSingleShot(True)
+            self.row_layout.timeout.connect(self.fit_rows)
+            self.horizontalHeader().sectionResized.connect(lambda *_: self.row_layout.start(80))
+            self.itemChanged.connect(lambda *_: self.row_layout.start(80))
             self.populate()
 
         def populate(self):
@@ -87,14 +95,13 @@ def main():
                     if not editable: item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                     if record.get("errors"): item.setBackground(QColor("#fff1f2"))
                     self.setItem(i, j, item)
-            self.resizeColumnsToContents()
             self.fit_columns()
             del blocker
             self.rows_refreshed.emit()
 
-        def has_edits(self, index):
+        def has_edits(self, index, field=None):
             for column, (_, key, editable) in enumerate(self.columns):
-                if not editable: continue
+                if not editable or (field is not None and field != key): continue
                 value = self.rows[index]
                 for part in key if isinstance(key, tuple) else (key,):
                     value = value.get(part, {}) if isinstance(value, dict) else ''
@@ -107,17 +114,25 @@ def main():
             self.resizeColumnsToContents()
             for j in range(self.columnCount()):
                 self.setColumnWidth(j, min(round(380*ui_scale), max(round(125*ui_scale), self.columnWidth(j))))
+            self.row_layout.start(0)
+
+        def fit_rows(self):
+            baseline = round(40 * ui_scale)
+            for i in range(self.rowCount()):
+                self.setRowHeight(i, max(baseline, self.sizeHintForRow(i) + round(8 * ui_scale)))
+
+        def collect_row(self, index):
+            row = deepcopy(self.rows[index])
+            for column, (_, key, editable) in enumerate(self.columns):
+                if not editable: continue
+                path = key if isinstance(key, tuple) else (key,)
+                target = row
+                for part in path[:-1]: target = target.setdefault(part, {})
+                target[path[-1]] = self.item(index, column).text().strip()
+            return row
 
         def collect(self):
-            values = deepcopy(self.rows)
-            for i, row in enumerate(values):
-                for j, (_, key, editable) in enumerate(self.columns):
-                    if not editable: continue
-                    path = key if isinstance(key, tuple) else (key,)
-                    target = row
-                    for part in path[:-1]: target = target.setdefault(part, {})
-                    target[path[-1]] = self.item(i, j).text().strip()
-            return values
+            return [self.collect_row(index) for index in range(len(self.rows))]
 
     class Editor(QMainWindow):
         def __init__(self):
@@ -127,6 +142,7 @@ def main():
             fit_initial_window(self, (1200, 820))
             self.setMinimumSize(540, 380)
             self.module = context.info["module"]
+            self.condition_info = deepcopy(context.data.get("conditions") or {}) if self.module == "conditions" else {}
             if self.module == "tube_bundle":
                 # 编辑器窗口被主平台按容器尺寸嵌入：下限要小，装不下的部分交给内部滚动区，
                 # 否则窗口比宿主还大，最大化/还原后内容会跑到可视区外面。
@@ -137,6 +153,7 @@ def main():
             self.attachments = []
             self.native = None
             self.material_source_values = {}
+            self.project_evidence_data = {}
             self.confirmed = False
             root = QWidget()
             self.setCentralWidget(root)
@@ -213,6 +230,16 @@ def main():
             export = QPushButton("导出当前模块 JSON")
             export.clicked.connect(self.export)
             actions.addWidget(export)
+            if self.module == "project":
+                split_export = QPushButton("导出产品资料分包")
+                split_export.clicked.connect(lambda: self.safe(self.export_project_split))
+                actions.addWidget(split_export)
+            elif self.module == "conditions":
+                self.show_all_conditions = QToolButton()
+                self.show_all_conditions.setText("显示全部条件表")
+                self.show_all_conditions.setCheckable(True)
+                self.show_all_conditions.toggled.connect(self.update_condition_tabs)
+                actions.addWidget(self.show_all_conditions)
             draft = QPushButton("保存草稿")
             draft.clicked.connect(lambda: self.safe(self.publish_draft))
             actions.addWidget(draft)
@@ -273,10 +300,17 @@ def main():
             table = self.tabs.currentWidget()
             if not isinstance(table, Records) or table.currentRow() < 0: return None, False
             index = table.currentRow()
-            current = table.collect()[index]
-            if table.currentColumn() >= 0:
-                current['_selected_field'] = table.columns[table.currentColumn()][1]
-            return current, table.has_edits(index)
+            current = table.collect_row(index)
+            field = table.columns[table.currentColumn()][1] if table.currentColumn() >= 0 else None
+            current['_selected_field'] = field
+            if self.module == 'project':
+                if table is self.tables.get('project'):
+                    current['_field_evidence'] = {'value': self.project_sources.get(current['param'])}
+                    current['_selected_field'] = 'value'
+                    field = 'value'
+                else:
+                    current['_field_evidence'] = self.product_sources.get(self.project_evidence_key(table.rows[index]), {})
+            return current, table.has_edits(index, field if self.module in ('project', 'nozzles') else None)
 
         def evidence_data(self):
             data = self.data
@@ -284,28 +318,57 @@ def main():
                 table = self.tables['products']
                 if table.currentRow() >= 0:
                     identity = table.rows[table.currentRow()].get('_platform_product_id')
-                    if identity not in context.products: return dict(product_source={}, sources=[])
-                    try: data = context.read_data(identity)
-                    except (OSError, ValueError): return dict(product_source={}, sources=[])
+                    if identity in context.products and identity != context.product_id:
+                        try:
+                            if identity not in self.project_evidence_data:
+                                self.project_evidence_data[identity] = context.read_data(identity)
+                            data = self.project_evidence_data[identity]
+                        except (OSError, ValueError):
+                            return dict(product_source={}, sources=[])
             return dict(data, additional_sources=self.attachments)
+
+        @staticmethod
+        def project_evidence_key(product):
+            return product.get('_file'), product.get('_page_start'), product.get('设备位号')
 
         def build(self):
             source = self.data["product_source"]["path"]
             if self.module == "conditions":
-                for key, title in (("design_rows", "设计数据"), ("std_rows", "产品标准"), ("gen_rows", "通用数据"), ("ndt_rows", "无损检测"), ("paint_rows", "涂漆数据")):
+                from core import param_spec
+                from ui.confirm_dialog import _ComboDelegate, _CheckCombo
+
+                class ConditionChoices(_ComboDelegate):
+                    def createEditor(self, parent, option, index):
+                        editor = super().createEditor(parent, option, index)
+                        if isinstance(editor, QComboBox) and not isinstance(editor, _CheckCombo):
+                            editor.insertItem(0, "")
+                        return editor
+
+                for key, title in (("std_rows", "产品标准"), ("design_rows", "设计数据"), ("gen_rows", "通用数据"), ("ndt_rows", "无损检测"), ("paint_rows", "涂漆数据")):
                     columns = [("参数", "param", False)]
                     if key == "design_rows": columns += [("范围", "side", False), ("单位", "unit", False)]
                     if key == "ndt_rows": columns += [("壳程 · 等级/比例/级别", ("values", "shell"), True), ("管程 · 等级/比例/级别", ("values", "tube"), True)]
                     elif key == "paint_rows": columns += [(k, ("values", k), True) for k in ("用途", "油漆类别", "颜色", "干膜厚度（μm）", "涂漆面积", "备注")]
                     else: columns += [("数值", "value", True)]
                     columns += [("文件页", "page", False), ("依据说明", "reason", False)]
-                    self.add_table(key, title, (self.data.get("conditions") or {}).get(key, []), columns)
+                    table = self.add_table(key, title, self.condition_info.get(key, []), columns)
+                    if key in ("design_rows", "gen_rows"):
+                        column = next(i for i, (_, field, _) in enumerate(columns) if field == "value")
+                        def options(index, table=table):
+                            return param_spec.option_spec(table.rows[index].get("param"), self.condition_form())
+                        table.setItemDelegateForColumn(column, ConditionChoices(table, options))
                 self.command.hide()
                 self.command_button.hide()
+                self.update_condition_tabs()
             elif self.module == "project":
+                from platform_core.evidence_locator import project_sources
                 discovery = json.loads((Path(context.info["workspace"]) / "runs" / context.info["run_id"] / "discovery.json").read_text(encoding="utf-8"))
                 rows = deepcopy((self.data.get("project_proposals") or {}).get("products") or discovery["products"])
                 identities = {v["product"].get("设备位号"): k for k, v in context.products.items()}
+                evidence = discovery.get("evidence") or {}
+                self.project_sources = project_sources(discovery.get("project", {}), evidence.get("project", {}), self.data["sources"])
+                self.product_sources = {self.project_evidence_key(product): project_sources(product, fields, self.data["sources"])
+                    for product, fields in zip(discovery["products"], evidence.get("products", []))}
                 for row in rows: row["_platform_product_id"] = row.get("_platform_product_id") or identities.get(row.get("设备位号"))
                 fields = ("设备位号", "产品名称", "产品类型", "产品型式", "产品型号", "设计阶段", "产品编号", "设计版次", "图号前缀")
                 self.add_table("products", "产品清单", rows, [(k, k, True) for k in fields] + [("原文起页", "_page_start", False), ("原文止页", "_page_end", False)])
@@ -313,12 +376,12 @@ def main():
                 self.command.setPlaceholderText("新增产品 / 删除选中产品；补充资料按钮可继续识别文件")
             elif self.module == "elements":
                 from elements_agent import graph
+                from platform_core.material_preview import open_material_preview
                 def audit(state):
                     with (context.session / "material-audit.jsonl").open("a", encoding="utf-8") as stream:
                         stream.write(json.dumps(state.to_dict(), ensure_ascii=False, default=str) + "\n")
                 graph._append_audit_jsonl = audit
-                from elements_agent.graph import run_pipeline
-                self.state = run_pipeline(context.product_id, "", extra_paths=[source])
+                self.state = open_material_preview(context)
                 self.material_table()
                 self.command.setPlaceholderText("材料指令，例如：管箱圆筒用 Q345R")
             elif self.module == "nozzles":
@@ -385,13 +448,31 @@ def main():
                 table.populate()
             else: self.add_table("nozzles", "管口实例", self.agent.rows, [(k, k, True) for k in keys])
 
+        def condition_form(self):
+            return self.data["product"].get("产品类型") or self.condition_info.get("form")
+
+        def update_condition_tabs(self):
+            from core import std_table
+            stage = self.data["product"].get("设计阶段") or self.condition_info.get("design_stage")
+            expected = set(std_table.table_names(self.condition_form(), stage))
+            has_hidden = any(self.tabs.tabText(i) not in expected for i in range(self.tabs.count()))
+            self.show_all_conditions.setVisible(has_hidden)
+            for i in range(self.tabs.count()):
+                self.tabs.setTabVisible(i, self.show_all_conditions.isChecked() or self.tabs.tabText(i) in expected)
+
         def validate(self):
             if self.module == "conditions":
-                from platform_core.review_loop import validate_rows
-                rows = validate_rows(self.tables["design_rows"].collect())
-                self.tables["design_rows"].rows = rows
-                self.tables["design_rows"].populate()
-                errors = [r["param"] + "：" + "；".join(r["errors"]) for r in rows if r.get("errors")]
+                from platform_core.review_loop import validate_conditions
+                conditions = validate_conditions(self.condition_payload(), self.data["product"])
+                errors = []
+                for key in ("design_rows", "gen_rows"):
+                    table = self.tables[key]
+                    for index, row in enumerate(conditions[key]):
+                        table.rows[index]["errors"] = row.get("errors", [])
+                        for column in range(table.columnCount()):
+                            table.item(index, column).setBackground(QColor("#fff1f2") if row.get("errors") else QColor())
+                        if row.get("errors") and (table.has_edits(index) or row.get("required") or "*" in row["param"]):
+                            errors.append(row["param"] + "：" + "；".join(row["errors"]))
             elif self.module == "elements":
                 from elements_agent.graph import revalidate_pipeline
                 for change, row in zip(self.state.changes, self.tables["materials"].collect()):
@@ -437,14 +518,26 @@ def main():
         def payload(self):
             from evidence_runtime import plain
             if self.module == "conditions":
-                values = {k: t.collect() for k, t in self.tables.items()}
-                for row in values.get("ndt_rows", []): row["parts"] = {side: ([v.strip() for v in row.get("values", {}).get(side, "").split("/")]+["", "", ""])[:3] for side in ("shell", "tube")}
-                result = dict(confirmed=True, conditions=values)
+                result = dict(confirmed=True, conditions=self.condition_payload())
             elif self.module == "project": result = dict(confirmed=True, products=self.tables["products"].collect(), project={r["param"]: r["value"] for r in self.tables["project"].collect()})
             elif self.module == "elements": result = dict(confirmed=bool(self.state.applied), state=plain(self.state.to_dict()))
             elif self.module == "nozzles": result = dict(confirmed=True, native_rows=self.tables["nozzles"].collect())
             else: result = self.native_capture() if self.native is not None else dict(confirmed=False, stages={}, message="当前型式等待几何适配")
             return dict(result, additional_sources=self.attachments)
+
+        def condition_payload(self):
+            from core.ndt_paint import split_parts
+            values = dict(self.condition_info, **{key: table.collect() for key, table in self.tables.items()})
+            for index, row in enumerate(values["design_rows"]):
+                if self.tables["design_rows"].has_edits(index):
+                    row["status"] = "found" if row.get("value") else "missing"
+            for index, row in enumerate(values.get("ndt_rows", [])):
+                before = self.tables["ndt_rows"].rows[index].get("values", {})
+                for side in ("shell", "tube"):
+                    value = row.get("values", {}).get(side, "")
+                    if value != before.get(side, ""):
+                        row.setdefault("parts", {})[side] = split_parts(value)
+            return values
 
         def publish(self):
             errors = self.validate()
@@ -545,25 +638,33 @@ def main():
                     self.material_table()
                 elif self.module == "nozzles":
                     from server.service import ApiConfig, parse_path
-                    from evidence_runtime import canonical_nozzles
+                    from platform_core.nozzle_data import canonical_nozzles, prepare_nozzle_export
                     parsed, notes = parse_path(managed[0], ApiConfig(allow_local_path=True, allow_root=str(context.session)), with_azimuth=True)
+                    parsed = prepare_nozzle_export(parsed, managed[0], digest(managed[0]))
                     self.agent.rows = canonical_nozzles(dict(nozzles=dict(data=parsed)))
                     self.nozzle_table()
                 elif self.module == "project":
                     import product_splitter
+                    from platform_core.evidence_locator import project_sources
                     result = product_splitter.split(managed)
+                    for product, fields in zip(result.get("products", []), (result.get("evidence") or {}).get("products", [])):
+                        self.product_sources[self.project_evidence_key(product)] = project_sources(product, fields, self.attachments)
                     table = self.tables["products"]
                     table.rows = table.collect() + result.get("products", [])
                     table.populate()
                 elif self.module == "conditions":
                     import api
-                    value = api.run_condition_agent(managed[0], equipment_tag=self.data["product"].get("设备位号"), save_record=False)
+                    product = self.data["product"]
+                    value = api.run_condition_agent(managed[0], equipment_tag=product.get("_tag_group") or product.get("设备位号"),
+                                                    design_stage=product.get("设计阶段"), save_record=False)
                     if value.get("status") != "ok": raise ValueError(value.get("error", "条件读取失败"))
                     from platform_core.source_evidence import bind_condition_sources
                     value = bind_condition_sources(value, managed[0])
+                    self.condition_info.update(value)
                     for key, table in self.tables.items():
                         table.rows = value.get(key, table.collect())
                         table.populate()
+                    self.update_condition_tabs()
                 self.output.setPlainText("补充资料已托管；结果保存后与当前产品及审核记录关联。")
             self.safe(action)
 
@@ -575,6 +676,19 @@ def main():
                 path, _ = QFileDialog.getSaveFileName(self, "导出模块草稿", initial, "JSON (*.json)")
                 if path: atomic_json(path, dict(scope="module-draft", full_product_generated=False, payload=self.payload()))
             self.safe(action)
+
+        def export_project_split(self):
+            from platform_core.export_settings import default_save_file
+            from platform_core.project_split_export import export_project_split
+            initial = default_save_file(Path(context.info["workspace"]), "产品资料分包.zip")
+            path, _ = QFileDialog.getSaveFileName(self, "导出产品资料分包", initial, "ZIP (*.zip)")
+            if not path:
+                return
+            payload = self.payload()
+            result = export_project_split(path, payload["project"], payload["products"],
+                                          self.data.get("sources", []) + self.attachments)
+            details = [f"{item['tag']} · {item['reason']}" for item in result["skipped"]]
+            self.output.setPlainText("\n".join([f"已导出 {result['products']} 个产品的 PDF 和元数据。", path] + details))
 
     window = Editor()
     apply_theme(app, ui_scale)
@@ -662,6 +776,12 @@ def main():
     timer = QTimer(window)
     timer.timeout.connect(poll)
     timer.start(250)
+    if args.embed:
+        changes = QFileSystemWatcher([str(context.session)], window)
+        command_poll = QTimer(window)
+        command_poll.setSingleShot(True)
+        command_poll.timeout.connect(poll)
+        changes.directoryChanged.connect(lambda _: command_poll.start(10))
     if embed_pending_show: window.setWindowOpacity(0)
     if args.size:
         try:
@@ -693,6 +813,15 @@ def main():
                 from platform_core.evidence_view import evidence_dialog
                 evidence_checks = []
                 assert not window.evidence.isEnabled()
+                if window.tables:
+                    layout_table = Records([{"value": "原文依据和长字段应完整显示 " * 6}], [("字段", "value", True)])
+                    layout_table.horizontalHeader().setStretchLastSection(False)
+                    layout_table.resize(240, 200)
+                    layout_table.setColumnWidth(0, 160)
+                    layout_table.fit_rows()
+                    assert layout_table.rowHeight(0) > round(40 * ui_scale), layout_table.rowHeight(0)
+                    layout_table.deleteLater()
+                    checks.append("wrapped-rows-expand-to-content")
                 for key, table in window.tables.items():
                     window.tabs.setCurrentWidget(table)
                     for index in range(min(2, table.rowCount())):
@@ -715,6 +844,31 @@ def main():
                     window.save.click()
                     checks.append("project-table-edit-and-save")
                 elif module == "conditions":
+                    from core import param_spec
+                    from PyQt5.QtWidgets import QStyleOptionViewItem
+                    general = window.tables["gen_rows"]
+                    col = next(i for i, c in enumerate(general.columns) if c[1] == "value")
+                    choice = next((i for i, r in enumerate(general.rows)
+                                   if param_spec.option_spec(r["param"], window.condition_form())), None)
+                    if choice is not None:
+                        index = general.model().index(choice, col)
+                        delegate = general.itemDelegateForColumn(col)
+                        editor = delegate.createEditor(general.viewport(), QStyleOptionViewItem(), index)
+                        assert isinstance(editor, QComboBox) and editor.count() > 1
+                        app.processEvents()
+                        editor.hidePopup()
+                        editor.deleteLater()
+                        checks.append("condition-options-editor")
+                    paint_index = window.tabs.indexOf(window.tables["paint_rows"])
+                    old_stage = window.data["product"].get("设计阶段")
+                    window.data["product"]["设计阶段"] = "方案设计"
+                    window.update_condition_tabs()
+                    assert not window.tabs.isTabVisible(paint_index)
+                    window.show_all_conditions.setChecked(True)
+                    assert window.tabs.isTabVisible(paint_index)
+                    window.data["product"]["设计阶段"] = old_stage
+                    window.show_all_conditions.setChecked(False)
+                    checks.append("condition-stage-tabs-and-optional-paint")
                     table = window.tables["design_rows"]
                     row = next(i for i, r in enumerate(table.rows) if r["param"] == "设计压力*" and r["side"] == "shell")
                     column = next(i for i, c in enumerate(table.columns) if c[1] == "value")
@@ -737,7 +891,7 @@ def main():
                         assert isinstance(window.native.pages[index].to_payload(), dict)
                     assert not window.native.session.complete
                     window.safe(window.publish_draft)
-                    checks.append("four-unified-stages-and-unconfirmed-draft")
+                    checks.append("tube-stages-and-unconfirmed-draft")
                 assert (context.session / "update.json").is_file(), window.output.toPlainText()
                 result = dict(ok=True, module=module, checks=checks, old_workbench_visible=False,
                               private_port=context.config["port"], context=str(context.path), evidence_checks=evidence_checks)

@@ -8,7 +8,8 @@ from pathlib import Path
 
 from .fabric import digest, now
 from .private_database import atomic_json
-from .review_loop import ReviewLoop, field_key, validate_rows
+from .nozzle_data import FIELDS, FIELD_LABELS, canonical_nozzles, normalize_nozzles
+from .review_loop import ReviewLoop, field_key, validate_conditions
 
 MODULES = {"project", "conditions", "elements", "nozzles", "tube_bundle"}
 
@@ -40,7 +41,10 @@ def merge_payload(original, module, payload, receipt):
                                    status="missing" if row.get("value") in (None, "") else "found")
                 result.append(current)
             merged[name] = result
-        validate_rows(merged.get("design_rows", []))
+        for name in ("file", "product", "form", "pform", "design_stage", "tabs", "notes", "engine"):
+            if name in value:
+                merged[name] = deepcopy(value[name])
+        validate_conditions(merged, data.get("product"))
         data["conditions"] = merged
     elif module == "nozzles":
         rows = payload.get("native_rows")
@@ -49,15 +53,32 @@ def merge_payload(original, module, payload, receipt):
         codes = [str(r.get("管口代号", "")).strip() for r in rows]
         if len([c for c in codes if c]) != len(set(c for c in codes if c)):
             raise ValueError("管口代号重复，请在原界面核对后重新提交。")
-        section = data.setdefault("nozzles", {})
-        export = section.setdefault("data", {})
-        old = {str(r.get("code", "")): r for r in export.get("nozzles", [])}
-        fields = {"管口代号": "code", "管口功能": "name_cn", "公称尺寸": "dn", "压力等级": "pressure",
-                  "法兰标准": "flange_standard", "密封面型式": "flange_face", "外伸高度": "outside_height", "周向方位(°)": "azimuth_deg"}
-        export["nozzles"] = [dict(deepcopy(old.get(code, {})), **{key: row.get(label, "") for label, key in fields.items()},
-                                   review_origin="human", review_evidence=receipt) for code, row in zip(codes, rows)]
+        section = data["nozzles"] = data.get("nozzles") or {}
+        export = section["data"] = section.get("data") or {}
+        old = {str(r["code"]): r for r in normalize_nozzles(export)}
+        previous = {str(r["管口代号"]): r for r in canonical_nozzles(data)}
+        updated = []
+        for code, row in zip(codes, rows):
+            before = previous.get(code, {})
+            current = deepcopy(old.get(code, {}))
+            sources = current.setdefault("field_evidence", {})
+            edited = []
+            for key, label in FIELDS.items():
+                new = row.get(label, before.get(label, ""))
+                candidate = row.get("_field_evidence", {}).get(label) or sources.get(key)
+                same = str(new if new is not None else "") == str(before.get(label, ""))
+                current[key] = new
+                if candidate and str(candidate.get("value")) == str(new):
+                    sources[key] = deepcopy(candidate)
+                elif not same:
+                    sources.pop(key, None)
+                    edited.append(key)
+            if edited:
+                current.update(review_origin="human", review_evidence=receipt)
+            updated.append(current)
+        export["nozzles"] = updated
         export["native_rows"] = deepcopy(rows)
-        export.setdefault("field_labels", {}).update({key: label for label, key in fields.items()})
+        export.setdefault("field_labels", {}).update(FIELD_LABELS)
     elif module == "elements":
         state = payload.get("state") or {}
         if state.get("product_id") != data["product"]["platform_product_id"] or not state.get("applied"):

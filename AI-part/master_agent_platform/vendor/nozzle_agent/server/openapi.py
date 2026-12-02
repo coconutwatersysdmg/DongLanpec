@@ -27,6 +27,16 @@ def _nozzle_schema() -> Dict[str, Any]:
         elif typ.startswith("float"):
             entry["type"] = "number"
             entry["nullable"] = True
+        elif typ == "object":
+            # 公称尺寸 / 压力等级：值和单位分两个键，不让下游靠猜
+            entry["type"] = "object"
+            entry["properties"] = {
+                "值": {"type": "string", "description": "单元格原文，已摘掉 DN / PN 前缀",
+                       "example": (f["example"] or {}).get("值", "")},
+                "单位": {"type": "string", "description": "表头代号，取自图纸表头",
+                         "example": (f["example"] or {}).get("单位", "")},
+            }
+            entry["required"] = ["值", "单位"]
         elif typ.startswith("string"):
             entry["type"] = "string"
         else:
@@ -64,11 +74,25 @@ def build(cfg: ApiConfig) -> Dict[str, Any]:
                 },
             },
             "note": {"type": "string", "description": "取值口径说明"},
-            "field_labels": {"type": "object", "additionalProperties": {"type": "string"}},
+            "field_sources": {"type": "object", "additionalProperties": {"type": "string"},
+                              "description": "输出字段 -> PDF 表头原文（只列对不上的那几个）"},
+            "empty_fields": {"type": "array", "items": {"type": "string"},
+                             "description": "暂空字段：图纸上暂无信息，值恒为空串"},
+            "units": {
+                "type": "object",
+                "description": "这份表的口径体系，从表头/单元格/法兰标准判出来的；"
+                               "空串表示没判出，需人工确认",
+                "properties": {
+                    "公称尺寸": {"type": "string", "enum": ["DN", "NPS", ""],
+                                 "example": "DN"},
+                    "压力等级": {"type": "string", "enum": ["PN", "Class", ""],
+                                 "example": "PN"},
+                },
+            },
             "nozzles": {"type": "array", "items": {"$ref": "#/components/schemas/Nozzle"}},
             "azimuth": {
                 "type": "object",
-                "description": "端视图上读出的周向方位。没有方位图时 ok=false 并带 error",
+                "description": "左视图上判出的周向方位：0/90/180/-90。没有方位图时 ok=false 并带 error",
                 "properties": {
                     "ok": {"type": "boolean"},
                     "view": {"type": "string"},
@@ -76,9 +100,59 @@ def build(cfg: ApiConfig) -> Dict[str, Any]:
                     "count": {"type": "integer"},
                     "by_code": {"type": "object",
                                 "additionalProperties": {"type": "number"},
-                                "description": "序号 -> 方位角（正上 0°，顺时针）"},
+                                "description": "管口代号 -> 周向方位：0 正上 / 90 正右 / 180 正下 / -90 正左"},
                     "needs_review": {"type": "array", "items": {"type": "string"},
-                                     "description": "没认出方位、必须人工补的序号"},
+                                     "description": "没认出方位、必须人工补的管口代号"},
+                    "nozzles": {"type": "array", "items": {"type": "object"}},
+                    "notes": {"type": "array", "items": {"type": "string"}},
+                    "error": {"type": "string"},
+                },
+            },
+            "axial": {
+                "type": "object",
+                "description": "主视图上判出的元件归属与轴向定位：管箱圆筒 / 壳体圆筒 + "
+                               "左基准线 / 右基准线 + 居中 / 程序推荐。没有主视图时 ok=false 并带 error",
+                "properties": {
+                    "ok": {"type": "boolean"},
+                    "view": {"type": "string"},
+                    "source_page": {"type": "integer"},
+                    "axis_y_px": {"type": "number"},
+                    "divider_px": {"type": "array", "items": {"type": "number"},
+                                   "nullable": True,
+                                   "description": ("两段圆筒的分界（像素）。锥形变径段是一段区间"
+                                                   "（如 [200, 273]），等径设备的管板/法兰是一个点"
+                                                   "（如 [146.5, 146.5]）")},
+                    "divider_from": {"type": "string", "nullable": True,
+                                     "enum": ["cone", "tube_sheet"],
+                                     "description": "分界是怎么定的：cone 锥形变径段 / tube_sheet 等径时的管板或设备法兰"},
+                    "components": {
+                        "type": "object",
+                        "description": "管箱圆筒 / 壳体圆筒 各自的轴向范围与中点（像素）",
+                        "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                                "x": {"type": "array", "items": {"type": "number"}},
+                                "center": {"type": "number"},
+                                "length": {"type": "number"},
+                            },
+                        },
+                    },
+                    "center_tolerance": {"type": "number",
+                                         "description": "距中点多远算「居中」，按筒长比例"},
+                    "by_code": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                                "管口所属元件": {"type": "string"},
+                                "轴向定位基准": {"type": "string"},
+                                "轴向定位距离": {"type": "string"},
+                            },
+                        },
+                        "description": "管口代号 -> 三个定位字段，与 nozzles 里的取值一致",
+                    },
+                    "needs_review": {"type": "array", "items": {"type": "string"},
+                                     "description": "主视图上没找到、三列留空的管口代号"},
                     "nozzles": {"type": "array", "items": {"type": "object"}},
                     "notes": {"type": "array", "items": {"type": "string"}},
                     "error": {"type": "string"},
@@ -178,7 +252,7 @@ def build(cfg: ApiConfig) -> Dict[str, Any]:
                     "tags": ["解析"], "summary": "解析一份数据表",
                     "description": (
                         "上传 PDF（multipart，字段名 `file`）或传服务端路径（JSON `path`，"
-                        "需启动时开启）。返回 `dlp.nozzle-list/2` 载荷。\n\n"
+                        f"需启动时开启）。返回 `{contract.SCHEMA}` 载荷。\n\n"
                         "一次传多个 `file` 字段会自动批处理。"
                     ),
                     "security": secured,

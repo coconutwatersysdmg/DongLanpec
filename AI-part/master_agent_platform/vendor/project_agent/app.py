@@ -727,6 +727,8 @@ class AgentWindow(QMainWindow):
 
         self._pending_multi["project"] = dlg.result_project
         self._pending_multi["products"] = dlg.result_products
+        # 落库要用：项目文件夹会建在这个目录下面
+        self._pending_multi["project_path"] = dlg.result_project_path
 
         self._last_result = {"data": {}, "project": dlg.result_project,
                             "products": dlg.result_products,
@@ -735,13 +737,49 @@ class AgentWindow(QMainWindow):
         self._record_multi(dlg.result_project, dlg.result_products, meta)
         self._reload_history()
 
+        # 导出交接包：按产品切小 PDF + 写元数据（含设计阶段），
+        # 条件输入 Agent 靠这个知道「每台设备是什么阶段」，进而决定显示哪些页签。
+        export_note = self._export_split_pack(dlg.result_project, dlg.result_products,
+                                              path, dlg.result_project_path)
+
         n = len(dlg.result_products)
         self._set_header(self._header_label(dlg.result_project))
         self._set_step(3, done_upto=3)
         self.status.setText("已确认 %d 个产品（尚未写入系统）" % n)
         self.status.setStyleSheet("font-size:12px;color:%s;" % COLOR_OK)
         self._append_bot(self._compose_multi_reply(dlg.result_project,
-                                                   dlg.result_products))
+                                                   dlg.result_products)
+                         + (("\n" + export_note) if export_note else ""))
+
+    def _export_split_pack(self, project, products, source_path, project_path=None):
+        """
+        导出给条件输入 Agent 的交接包（小 PDF + 元数据）。
+
+        失败只影响"交接"，不该影响识别结果本身，所以整段吞异常，
+        返回一句给用户看的提示（成功/失败都返回文案）。
+        """
+        try:
+            import product_export
+            out_dir = os.path.join(config.OUT_DIR, "split")
+            r = product_export.export_split(
+                out_dir, project, products, source_path,
+                source_name=os.path.basename(source_path or ""),
+                project_path=project_path)
+        except Exception as e:
+            return "⚠ 交接包导出失败（%s: %s），不影响本次识别结果。" % (
+                type(e).__name__, e)
+
+        if r["ok"] and not r["skipped"]:
+            return ("已导出交接包：%d 份（含设计阶段等信息）→\n  %s\n"
+                    "条件输入 Agent 会从这里读产品清单。" % (r["ok"], r["dir"]))
+        if r["ok"]:
+            why = "；".join("%s（%s）" % (s["tag"] or "整批", s["reason"])
+                            for s in r["skipped"][:3])
+            return ("已导出交接包 %d 份 → %s\n有 %d 台没导出：%s"
+                    % (r["ok"], r["dir"], len(r["skipped"]), why))
+        if r["skipped"]:
+            return "⚠ 交接包没导出成功：%s" % r["skipped"][0].get("reason", "")
+        return ""
 
     def _record_multi(self, project, products, meta):
         """

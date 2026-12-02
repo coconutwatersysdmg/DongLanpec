@@ -10,6 +10,7 @@ import sys
 import traceback
 
 from platform_core.private_database import atomic_json
+from platform_core.nozzle_data import canonical_nozzles
 from platform_core.ui_runtime_support import UiContext, install_private_database
 
 
@@ -24,17 +25,6 @@ def plain(value):
     if value is None or isinstance(value, (str, int, float, bool)): return value
     if hasattr(value, "x") and hasattr(value, "y"): return [value.x(), value.y()]
     return str(value)
-
-
-def canonical_nozzles(data):
-    exported = ((data.get("nozzles") or {}).get("data") or {})
-    if exported.get("native_rows") is not None:
-        return exported["native_rows"]
-    return [dict(管口代号=r.get("code", ""), 管口功能=r.get("name_cn") or r.get("name", ""),
-        公称尺寸=r.get("dn", ""), 压力等级=r.get("pressure", ""), 法兰标准=r.get("flange_standard", ""),
-        密封面型式=r.get("flange_face", ""), 外伸高度=r.get("outside_height", ""),
-        **{"周向方位(°)": "" if r.get("azimuth_deg") is None else str(r["azimuth_deg"])})
-        for r in exported.get("nozzles", [])]
 
 
 def with_condition_input_dn(upstream, data):
@@ -125,13 +115,15 @@ def create_window(context):
             spec=product.get("产品型号", ""), page_range="—".join(str(x) for x in data["product_source"]["original_pages"]))
         native.setdefault("source", "platform")
         native.setdefault("pform", product.get("产品型式"))
+        native.setdefault("design_stage", product.get("设计阶段"))
         window._result = native
         window._file_info = dict(path=source, name=Path(source).name, kind=Path(source).suffix, pages=None, chars=0)
         from infra.file_reader import extract
         window._pages, file_info = extract(source)
         window._file_info.update(file_info)
         entry = dict(index=1, tag=product.get("设备位号", ""), name=product.get("产品名称", ""), pdf_path=source,
-                     page_range=native["equipment"]["page_range"], file=Path(source).name)
+                     page_range=native["equipment"]["page_range"], file=Path(source).name,
+                     design_stage=native.get("design_stage"))
         window._products = [entry]
         window._cur_product = entry
         window._status = {entry["tag"]: "pending"}

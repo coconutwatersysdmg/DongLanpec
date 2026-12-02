@@ -248,8 +248,10 @@ class Orchestrator:
         if not foundation.get("template_candidates"):
             data["capabilities"].append(dict(code="TEMPLATE_NOT_REGISTERED", scope="capability", module="elements",
                 message="该产品类型/型式尚无已登记元件模板；保留原识别结果，不套用其它型式。", blocking_final_release=True))
-        jobs = [("conditions", dict(agent="conditions", path=str(split_path), tag=product.get("设备位号"))),
-                ("elements", dict(agent="elements", paths=[str(split_path)], tag=product.get("设备位号", ""),
+        source_tag = product.get("_tag_group") or product.get("设备位号")
+        jobs = [("conditions", dict(agent="conditions", path=str(split_path), tag=product.get("设备位号"),
+                                   source_tag=source_tag, design_stage=product.get("设计阶段"))),
+                ("elements", dict(agent="elements", paths=[str(split_path)], tag=source_tag or "",
                                   form=form, element_names=foundation["element_names"]))]
         if source_suffix == ".pdf":
             jobs.append(("tube_structure", dict(agent="tube_structure", path=str(split_path),
@@ -292,6 +294,7 @@ class Orchestrator:
         # context, not automatically treated as this product's factual values.
         result = self.task(dict(agent="review_conditions", path=data["product_source"]["path"],
             tag=data["product"].get("设备位号"), form=data["product"].get("产品型式"),
+            source_tag=data["product"].get("_tag_group"), design_stage=data["product"].get("设计阶段"),
             requested_fields=[dict(param=g.get("param"), side=g.get("side")) for g in gaps],
             knowledge_context=self.fabric.retrieve_context(data["knowledge"], "conditions", maximum=24)), identity)
         return result.get("candidates", [])
@@ -399,6 +402,8 @@ class Orchestrator:
         from .evidence_data import EvidenceData
         from .private_database import quote
         service = EvidenceData(self.fabric.home)
+        if module in ("project", "conditions", "nozzles"):
+            service.ensure_product(self.run_id, data)
         identity = data["product"]["platform_product_id"]
         with service.connection() as conn:
             with conn.cursor() as cur:

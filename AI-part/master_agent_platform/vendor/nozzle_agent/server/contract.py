@@ -16,7 +16,7 @@ from agent import export as exporter
 
 SERVICE = "dlp-nozzle-agent"
 API_VERSION = "1.0"
-AGENT_VERSION = "0.6.0"
+AGENT_VERSION = "0.11.1"
 
 # 与 agent/export.py 的 SCHEMA 保持一致：接口外壳可以变，载荷结构由它管
 SCHEMA = exporter.SCHEMA
@@ -63,29 +63,60 @@ def err(code: str, message: str = "", hint: str = "") -> Dict[str, Any]:
 
 
 # ------------------------------------------------------------------ 字段字典
-# key -> (中文名, 类型, 说明, 示例)
+# 字段名 -> (类型, 说明, 示例)
+# 字段名就是 JSON 里的键，顺序取自 agent.export.NOZZLE_FIELDS（项目管口表的列序）。
+# 加了「暂空」标记的，图纸上没有对应信息，值一定是空串，别当成"读失败了"。
 FIELD_DOC: Dict[str, tuple] = {
-    "index": ("序号", "int",
-              "本次结果里的行号，从 1 起。与图纸编号 code 无关，别混用", 1),
-    "code": ("序号", "string",
-             "图纸上的管口编号原文，可能带前缀（1、L1、N2）", "L1"),
-    "name": ("名称", "string", "名称单元格原文，中英混排时原样保留", "管程入口 Tube inlet"),
-    "name_cn": ("中文名", "string", "从 name 拆出的中文部分，拆不出来时为原文", "管程入口"),
-    "name_en": ("英文名", "string", "从 name 拆出的英文部分，没有则为空串", "Tube inlet"),
-    "pressure": ("公称压力", "string",
-                 "原文照抄，未换算 Class / PN。可能是 \"2.5\" 或 \"PN16\"", "2.5"),
-    "dn": ("公称直径", "string", "原文照抄，可能带 DN 或缺省单位", "DN300"),
-    "pipe_class": ("接管等级", "string",
-                   "原文照抄。项目元件库里暂无对应字段，进表前要人工映射", "A"),
-    "flange_standard": ("法兰标准", "string",
-                        "原文照抄，可能缺年份", "SH/T 3406-2022"),
-    "flange_face": ("法兰密封面型式", "string", "原文照抄，通常是 RF / MFM / RJ", "RF"),
-    "outside_height": ("开口外伸高度", "string",
-                       "原文照抄，单位按图纸标注（多为 mm），未归一", "150"),
-    "azimuth_deg": ("周向方位", "float|null",
-                    "端视图上读出的方位角：正上方为 0°，顺时针为正。"
-                    "null = 图上没标或程序没认出来，**不要当成 0°**", 180.0),
+    "序号": ("int",
+             "结果里的行号，程序生成，从 1 起。与图纸上的管口代号无关，别混用", 1),
+    "管口代号": ("string",
+                 "代号原文（PDF 表头写的是「序号」，装的是 L1 / 1 / N2 这类代号）", "L1"),
+    "管口功能": ("string",
+                 "功能原文（PDF 表头写的是「名称」），中英混排时原样保留",
+                 "管程入口 Tube inlet"),
+    "管口用途": ("string", "暂空。项目表里有这一列，图纸数据表没有对应信息", ""),
+    "公称尺寸": ("object",
+                 "{\"值\": \"200\", \"单位\": \"DN\"}。值是 PDF「公称直径」单元格原文"
+                 "（已摘掉 DN / NPS 前缀，只留数字）；单位是**读出来的**："
+                 "表头写 DN 就是 DN，写 NPS（美标）就是 NPS，判不出是空串",
+                 {"值": "200", "单位": "DN"}),
+    "法兰标准": ("string", "原文照抄，可能缺年份", "SH/T 3406-2022"),
+    "压力等级": ("object",
+                 "{\"值\": \"5.0\", \"单位\": \"PN\"} 或 {\"值\": \"150\", \"单位\": \"Class\"}。"
+                 "值是 PDF「公称压力」单元格原文，**未换算**；单位随图纸口径走"
+                 "（PN / Class），判不出是空串。别拿单位去推物理单位——PN 不等于 MPa",
+                 {"值": "5.0", "单位": "PN"}),
+    "法兰型式": ("string", "暂空。原文通常只给代号 WN / SO，需按项目关系表推", ""),
+    "密封面型式": ("string",
+                   "原文照抄（PDF 表头写的是「法兰密封面型式」），通常是 RF / MFM / RJ", "RF"),
+    "焊端规格": ("string", "暂空。图纸未给，需按壁厚/管线号另定", ""),
+    "管口所属元件": ("string",
+                     "从主视图判：管箱圆筒 / 壳体圆筒。按管口落在分界（锥形变径段或设备法兰）"
+                     "的哪一侧定；图上没找到该代号的气泡时是空串，需人工补", "管箱圆筒"),
+    "轴向定位基准": ("string",
+                     "从主视图判：管口在所在这段圆筒轴向中点的左边 → 左基准线；在右边 → 右基准线；"
+                     "居中 → 左基准线（居中时取哪端都一样，按项目习惯写左边）", "左基准线"),
+    "轴向定位距离": ("string",
+                     "从主视图判：居中（距中点 ±3% 筒长以内）或 程序推荐（偏左 / 偏右，"
+                     "具体数值由下游按基准线量）。**不是数字**，别当长度去算", "程序推荐"),
+    "轴向夹角": ("string", "暂空。同上", ""),
+    "周向方位": ("float|null",
+                 "左视图上按管口朝向判的方位，只有四个值：0 正上、90 正右、"
+                 "180 正下、-90 正左。**不是连续角度**，左用 -90 不用 270。"
+                 "null = 图上没标或程序没认出来，不要当成 0", 90.0),
+    "偏心距": ("string", "暂空。图纸未给", ""),
+    "外伸高度": ("string",
+                 "原文照抄（PDF 表头写的是「开口外伸高度」），单位按图纸标注（多为 mm），"
+                 "未归一。图纸没填时为空串", "150"),
 }
+
+# 字段表在 export（顺序）和 contract（说明）两处维护，跑偏了在这里就炸，
+# 不要等到线上某个字段没说明才被发现。
+_missing_doc = [k for k in exporter.NOZZLE_FIELDS if k not in FIELD_DOC]
+_extra_doc = [k for k in FIELD_DOC if k not in exporter.NOZZLE_FIELDS]
+if _missing_doc or _extra_doc:
+    raise RuntimeError(
+        f"字段字典与 export.NOZZLE_FIELDS 不一致：缺说明 {_missing_doc}，多余 {_extra_doc}")
 
 # 请求参数说明（给 /v1/schema 和文档用）
 PARAMS_DOC: List[Dict[str, Any]] = [
@@ -118,7 +149,9 @@ PARAMS_DOC: List[Dict[str, Any]] = [
         "type": "bool",
         "required": False,
         "default": True,
-        "desc": "是否顺手识别端视图上的周向方位。关掉能快 30%~50%",
+        "desc": "是否顺手识别图纸（左视图判周向方位、主视图判轴向定位）。"
+                "关掉会跳过两处识图，能快 40%~60%，但周向方位为 null、"
+                "「管口所属元件 / 轴向定位基准 / 轴向定位距离」三列为空",
     },
     {
         "name": "persist",
@@ -133,20 +166,16 @@ PARAMS_DOC: List[Dict[str, Any]] = [
 
 def field_dictionary() -> List[Dict[str, Any]]:
     """字段字典，按 JSON 里的键顺序输出（nozzles[i] 的结构）。"""
-    order = ["index"] + [k for _, k in exporter.FIELD_KEYS] + ["azimuth_deg"]
-    # name_cn / name_en 紧跟在 name 后面，和实际 JSON 顺序一致
-    order.insert(order.index("name") + 1, "name_en")
-    order.insert(order.index("name") + 1, "name_cn")
-
     out: List[Dict[str, Any]] = []
-    for key in order:
-        zh, typ, desc, example = FIELD_DOC[key]
+    for key in exporter.NOZZLE_FIELDS:
+        typ, desc, example = FIELD_DOC[key]
         out.append({
             "key": key,
-            "label": zh,
+            "label": key,                       # 键本身就是中文名，不再另立一套
             "type": typ,
             "desc": desc,
             "example": example,
+            "empty": key in exporter.EMPTY_FIELDS,   # 暂空列：值恒为 ""
         })
     return out
 
@@ -167,11 +196,38 @@ def schema_doc() -> Dict[str, Any]:
             {"method": "POST", "path": "/v1/nozzles/parse-batch",
              "desc": "一次解析多份，单份失败不影响其余"},
             {"method": "POST", "path": "/v1/azimuth",
-             "desc": "只做端视图方位识别，不读表"},
+             "desc": "只做左视图方位识别，不读表"},
             {"method": "GET", "path": "/openapi.json", "desc": "OpenAPI 3.0 描述"},
             {"method": "GET", "path": "/docs", "desc": "可直接点着调用的页面"},
         ],
         "fields": field_dictionary(),
+        # 口径体系：不是字段，但下游要把「公称尺寸/压力等级」落进自己的表就得靠它。
+        # 放在这里，对接方只看 /v1/schema 一份就够，不用再问我们「到底 DN 还是 NPS」。
+        "units": {
+            "desc": "这份表的口径体系，从表头 / 单元格代号 / 法兰标准依次判定；"
+                    "空串表示没判出，该列「单位」也会是空串，需人工确认",
+            "keys": {
+                "公称尺寸": {"values": ["DN", "NPS", ""], "by": "表头「公称直径 DN/NPS」→ 单元格 DN300/NPS 2 → 法兰标准"},
+                "压力等级": {"values": ["PN", "Class", ""], "by": "表头「公称压力 PN/Class」→ 单元格 PN16/Class150 → 法兰标准"},
+            },
+        },
+        # 轴向定位的三个值也是判出来的，口径固定但"判不出"很常见：
+        # 一份 PDF 可能只有表格没有主视图，这时 ok=false、三列全空
+        "axial": {
+            "desc": "主视图（沿轴向）上判出的三个定位字段的取值口径。没认出主视图时 "
+                    "axial.ok=false 并带 error，这三列一律为空串，别当默认值",
+            "keys": {
+                "管口所属元件": {
+                    "values": ["管箱圆筒", "壳体圆筒", ""],
+                    "by": "管口在分界（锥形变径段 / 设备法兰）左侧 → 管箱圆筒，右侧 → 壳体圆筒"},
+                "轴向定位基准": {
+                    "values": ["左基准线", "右基准线", ""],
+                    "by": "管口在该圆筒轴向中点左侧 → 左基准线；右侧 → 右基准线；居中 → 左基准线"},
+                "轴向定位距离": {
+                    "values": ["居中", "程序推荐", ""],
+                    "by": "距轴向中点 ±3% 筒长以内 → 居中；否则 → 程序推荐"},
+            },
+        },
         "params": PARAMS_DOC,
         "error_codes": [
             {"code": code, "status": st, "message": msg, "hint": hint}

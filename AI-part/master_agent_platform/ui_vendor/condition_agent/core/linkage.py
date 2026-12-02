@@ -138,7 +138,8 @@ def compute_outer(dn, series_ui=""):
         return "—", None
     series_ui = (series_ui or "").strip()
     default_series = _orig_series()
-    if series_ui and series_ui != "-":
+    # "/" 是「不适用」占位（开关=否时联动填的），不是系列名，按没填处理
+    if series_ui and series_ui not in ("-", "/"):
         lookup = series_ui
     else:
         lookup = default_series or "公制系列"

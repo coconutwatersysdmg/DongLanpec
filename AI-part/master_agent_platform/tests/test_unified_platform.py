@@ -129,23 +129,91 @@ class UnifiedPlatformTests(unittest.TestCase):
             window.close()
             self.app.processEvents()
 
-    def test_tube_bundle_editor_keeps_other_inline_sections_and_scrollbar(self):
+    def test_expanding_chat_reinserts_the_open_module_in_the_transcript(self):
+        from PyQt5.QtWidgets import QLineEdit
         import run
         window = run.MainWindow()
         try:
             window.on_complete(self.summary)
             chat_page = window.pages.widget(0)
             window.module_panel.setMinimumHeight(760)
+            tabs = window.module_panel.windows
+            draft = QLineEdit("仍在编辑")
+            tabs.addTab(QLineEdit(), "项目定义")
+            tabs.addTab(draft, "管束设计")
+            tabs.setCurrentWidget(draft)
+            tabs.show()
             window.module_editor_focus(True)
+            window.resize(1280, 840)
+            window.show()
+            self.app.processEvents()
             self.assertIs(window.pages.currentWidget(), chat_page)
             self.assertIs(window.module_panel.parentWidget(), window.module_card)
-            self.assertGreaterEqual(window.module_panel.minimumHeight(), 760)
+            self.assertEqual(window.module_panel.minimumHeight(), 0)
+            self.assertEqual(window.module_card.geometry().bottom(), window.module_host.rect().bottom())
+            self.assertFalse(window.chat_splitter.isVisible())
+            window.focus_exit.click()
+            self.app.processEvents()
+            self.assertIs(window.module_card.parentWidget(), window.conversation)
+            self.assertEqual(window.chat_layout.indexOf(window.module_card) + 1,
+                             window.chat_layout.indexOf(window.execution_card))
+            self.assertFalse(window.module_host.isVisible())
+            self.assertTrue(window.focus_exit.isVisible())
+            self.assertEqual(window.focus_exit.text(), "收起对话")
+            self.assertIs(tabs.currentWidget(), draft)
+            self.assertEqual(draft.text(), "仍在编辑")
             self.assertIn(window.execution_card, [window.chat_layout.itemAt(i).widget()
                                                    for i in range(window.chat_layout.count())])
             self.assertEqual(window.chat_scroll.verticalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
+            self.assertGreaterEqual(window.chat_scroll.viewport().height(), 140)
+
+            from PyQt5.QtCore import QPoint, QPointF
+            from PyQt5.QtGui import QWheelEvent
+
+            for i in range(16):
+                window.bubble("assistant", f"滚动测试消息 {i}", persist=False)
+            window.navigate(3)
+            self.app.processEvents()
+            view = window.execution.view
+            viewport = view.viewport()
+            scroll = window.chat_scroll.verticalScrollBar()
+            content_top = viewport.mapTo(window.conversation, QPoint()).y()
+            scroll.setValue(content_top - 30)
+            before = scroll.value()
+            point = QPoint(viewport.width() // 2, 12)
+
+            def wheel(delta, modifiers=Qt.NoModifier):
+                event = QWheelEvent(QPointF(point), QPointF(viewport.mapToGlobal(point)),
+                                    QPoint(), QPoint(0, delta), Qt.NoButton,
+                                    modifiers, Qt.NoScrollPhase, False)
+                self.app.sendEvent(viewport, event)
+
+            scale = view.transform().m11()
+            wheel(-120)
+            self.assertGreater(scroll.value(), before)
+            self.assertEqual(view.transform().m11(), scale)
+            after = scroll.value()
+            wheel(120, Qt.ControlModifier)
+            self.assertGreater(view.transform().m11(), scale)
+            self.assertEqual(scroll.value(), after)
+
+            window.focus_exit.click()
+            self.app.processEvents()
+            self.assertIs(window.module_card.parentWidget(), window.module_host)
+            self.assertFalse(window.chat_splitter.isVisible())
+            self.assertIs(tabs.currentWidget(), draft)
+
+            window.focus_exit.click()
+            self.app.processEvents()
+            self.assertIs(window.module_card.parentWidget(), window.conversation)
+            self.assertIs(tabs.currentWidget(), draft)
+            self.assertEqual(draft.text(), "仍在编辑")
+
             window.module_editor_focus(False)
             self.assertIs(window.pages.currentWidget(), chat_page)
             self.assertIs(window.module_panel.parentWidget(), window.module_card)
+            self.assertIs(window.module_card.parentWidget(), window.conversation)
+            self.assertFalse(window.focus_exit.isVisible())
         finally:
             window.close()
             self.app.processEvents()

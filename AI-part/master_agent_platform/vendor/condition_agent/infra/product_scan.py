@@ -16,6 +16,11 @@
     1. 序号（01/02/...，排序用）
     2. 位号（OST-E-1901 / OST-E-1903A-B，挂到产品上）
     3. 页码（P3-6，溯源时提示"这是原大 PDF 的第几页"）
+
+另外，项目管理 Agent 会在**同一目录写一个同名 .json**（产品元数据），
+里面有设计阶段、图号、产品编号这些"文件里看不出来"的属性。
+有就读进来（read_meta），没有就当作不知道——手放的 PDF 属于后者。
+最典型用途：设计阶段=方案设计时，条件输入不显示「涂漆数据」页签。
 """
 import os
 import re
@@ -25,6 +30,9 @@ import re
 _TAG_IN_NAME = re.compile(r"(?:OST|OED|O)\s*[-_]\s*[A-Z]{1,3}\s*[-_]\s*\d{3,4}[A-Z/\-]*",
                           re.I)
 _PAGE_IN_NAME = re.compile(r"[Pp]\s*(\d+)\s*(?:[-_~到]\s*(\d+))?", )
+
+# 「OST-E-1904A/B」这种是两台设备共用一个位号
+_AB_TAG_RE = re.compile(r"^(.*?)\s*([A-Z])\s*[/／]\s*([A-Z])\s*$")
 
 
 def scan_products(root_dir):
@@ -39,6 +47,8 @@ def scan_products(root_dir):
             "pdf_path": ".../01_OST-E-1901_P3-6.pdf",
             "page_range": "P3-6",     # 原大 PDF 的页码范围（提示用）
             "file": "01_OST-E-1901_P3-6.pdf",
+            "design_stage": "",       # 设计阶段（来自同名 .json，没有则为空）
+            ...                       # 其余元数据见 read_meta()
         }, ...]
     按序号升序。扫不到任何 PDF 返回空列表。
     """
@@ -56,14 +66,28 @@ def scan_products(root_dir):
         fn = os.path.basename(path)
         tag = _extract_tag(fn)
         page_range = _extract_page_range(fn)
-        products.append({
+        # 项目管理 Agent 导出的同名元数据：设计阶段等产品属性都在里面
+        meta = read_meta(path)
+        p = {
             "index": _extract_index(fn),
-            "tag": tag,
-            "name": "",
+            "tag": tag or (meta.get("设备位号") or ""),
+            "name": meta.get("产品名称") or "",
             "pdf_path": path,
-            "page_range": page_range,
+            "page_range": meta.get("页码范围") or page_range,
             "file": fn,
-        })
+            "design_stage": meta.get("设计阶段") or "",
+            "product_type": meta.get("产品类型") or "",
+            "product_form": meta.get("产品型式") or "",
+            "product_code": meta.get("产品编号") or "",
+            "design_rev": meta.get("设计版次") or "",
+            "drawing_no": meta.get("图号前缀") or "",
+            "project_name": meta.get("项目名称") or "",
+            "meta": meta,
+        }
+        products.append(p)
+
+    # 去重：同一目录里可能残留上一批导出（见 _dedupe 的说明）
+    products = _dedupe(products)
 
     # 按序号排，序号拿不到的按文件名排，保证顺序稳定
     products.sort(key=lambda p: (p["index"], p["file"]))
@@ -71,6 +95,76 @@ def scan_products(root_dir):
     for i, p in enumerate(products, 1):
         p["index"] = i
     return products
+
+
+def _dedupe(products):
+    """
+    目录里可能同时存在两批导出产物，这里兜底去重。
+
+    什么时候会有两批：项目管理侧反复导出，产品数/顺序变了以后序号前缀跟着变，
+    旧文件不会被同名覆盖（`03_OST-E-1905` vs `04_OST-E-1905`）。
+    不处理的话列表里会出现同一个位号两遍，甚至「1904A/B」和「1904A」「1904B」并存。
+
+    规则两条：
+      1. 合并位号（`X-1904A/B`）若已被拆成 A、B 两个产品，丢掉合并那份；
+      2. 同一个位号有多份（不同批次），留文件最新的那份。
+    """
+    if len(products) < 2:
+        return products
+
+    # 1) 合并位号 vs 已拆开
+    tags = {(p.get("tag") or "").strip() for p in products}
+    kept = []
+    for p in products:
+        tag = (p.get("tag") or "").strip()
+        m = _AB_TAG_RE.match(tag)
+        if m:
+            base = m.group(1)
+            if (base + m.group(2)) in tags and (base + m.group(3)) in tags:
+                continue          # 已经拆成两台，合并那份是旧批次
+        kept.append(p)
+
+    # 2) 同一位号多份 → 留最新的
+    best = {}
+    for p in kept:
+        key = (p.get("tag") or "").strip() or p.get("file")
+        cur = best.get(key)
+        if cur is None or _mtime(p["pdf_path"]) > _mtime(cur["pdf_path"]):
+            best[key] = p
+    keep_ids = {id(v) for v in best.values()}
+    return [p for p in kept if id(p) in keep_ids]
+
+
+def _mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except Exception:
+        return 0.0
+
+
+def read_meta(pdf_path):
+    """
+    读与 PDF 同名的 .json 元数据（项目管理 Agent 导出的 product_meta）。
+
+    约定：`01_OST-E-1901_P3-6.pdf` ↔ `01_OST-E-1901_P3-6.json`。
+    没有这个文件（比如手放的 PDF）就返回空字典，调用方按"不知道"处理，
+    绝不能因为缺元数据就报错——那是正常情况。
+    """
+    stem, _ext = os.path.splitext(pdf_path)
+    for cand in (stem + ".json", stem + ".meta.json"):
+        if not os.path.exists(cand):
+            continue
+        try:
+            import io
+            import json
+            with io.open(cand, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            # 元数据坏了也不该影响产品列表，当作没有
+            return {}
+    return {}
 
 
 def _extract_index(fn):

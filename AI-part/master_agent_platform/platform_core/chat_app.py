@@ -249,10 +249,9 @@ class ChatWindow(QMainWindow):
         self.module_panel.busy_changed.connect(self.controls)
         self.module_panel.reply.connect(lambda text: self.bubble("assistant", text[:2400] + ("\n更多结果见模块面板。" if len(text)>2400 else "")))
         self.module_panel.editor_focus_requested.connect(self.module_editor_focus)
-        # 编辑器占满工作区时用它把上方的对话区收/放，不会把原生窗口塞回滚动区
-        self.focus_exit = QPushButton("显示对话")
+        self.focus_exit = QPushButton("展开对话")
         self.focus_exit.setCursor(Qt.PointingHandCursor)
-        self.focus_exit.setToolTip("自动展开/收起上方对话区，便于边看图边对话")
+        self.focus_exit.setToolTip("将模块结果放回对话记录")
         self.focus_exit.setStyleSheet(
             "QPushButton{background:#f3f6fb;border:1px solid #dfe7f2;border-radius:6px;"
             "padding:4px 12px;color:#31517e;font-size:9pt;}"
@@ -260,7 +259,7 @@ class ChatWindow(QMainWindow):
         )
         self.focus_exit.clicked.connect(self.toggle_chat_view)
         self.focus_exit.hide()
-        self.module_host_layout.addWidget(self.focus_exit, 0, Qt.AlignRight)
+        self.chat_workspace.parentWidget().layout().insertWidget(0, self.focus_exit, 0, Qt.AlignRight)
         self.module_card, self.module_toggle = self.inline_card(
             "模块结果", self.module_panel, default_height=self._module_card_height())
         self.pages.addWidget(QWidget())  # Navigation index remains a chat anchor.
@@ -371,8 +370,22 @@ class ChatWindow(QMainWindow):
             self.schedule_layout()
 
     def eventFilter(self, watched, event):
-        if not self.layout_closing and (event.type() == QEvent.Show or (
-                event.type() == QEvent.Resize and event.size().width() != event.oldSize().width())):
+        event_type = event.type()
+        if (event_type == QEvent.Wheel and getattr(self, "module_editor_active", False)
+                and self.chat_visible and self.chat_scroll.isVisible()):
+            viewport = self.chat_scroll.viewport()
+            if (isinstance(watched, QWidget) and viewport.isAncestorOf(watched)
+                    and not self.module_card.isAncestorOf(watched)
+                    and event.modifiers() == Qt.NoModifier):
+                delta = event.pixelDelta() if not event.pixelDelta().isNull() else event.angleDelta()
+                scrollbar = self.chat_scroll.verticalScrollBar()
+                if abs(delta.y()) > abs(delta.x()) and scrollbar.maximum() > scrollbar.minimum():
+                    QApplication.sendEvent(scrollbar, event)
+                    return True
+        if (not self.layout_closing and hasattr(self, "composer_area")
+                and watched in (self.chat_scroll.viewport(), self.composer_area)
+                and (event_type == QEvent.Show or (event_type == QEvent.Resize
+                     and event.size().width() != event.oldSize().width()))):
             self.composer_timer.start(0)
         return super().eventFilter(watched, event)
 
@@ -406,13 +419,8 @@ class ChatWindow(QMainWindow):
         self.align_composer_to_viewport()
         for name in ("module_card", "execution_card"):
             card = getattr(self, name, None)
-            if card and not card.user_sized:
-                if name == "module_card" and card.parent() is getattr(self, "module_host", None):
-                    height = max(440, self.module_host.height() - 70)
-                elif name == "module_card":
-                    height = self._module_card_height()
-                else:
-                    height = max(440, int(self.height()*.66))
+            if card and not card.in_workspace and not card.user_sized:
+                height = self._module_card_height() if name == "module_card" else max(440, int(self.height()*.66))
                 if height != card.expanded_height: card.set_content_height(height)
         self.body_surface.update()
         self.header_surface.update()
@@ -579,14 +587,12 @@ class ChatWindow(QMainWindow):
         self.module_host_layout = QVBoxLayout(self.module_host)
         self.module_host_layout.setContentsMargins(0, 0, 0, 0)
         self.module_host_layout.setSpacing(0)
-        self.chat_page_layout = QSplitter(Qt.Vertical)
-        self.chat_page_layout.setChildrenCollapsible(False)
-        self.chat_page_layout.addWidget(self.chat_splitter)
-        self.chat_page_layout.addWidget(self.module_host)
-        self.chat_page_layout.setStretchFactor(0, 1)
-        self.chat_page_layout.setStretchFactor(1, 3)
-        self.module_host.hide()
-        layout.addWidget(self.chat_page_layout, 1)
+        self.chat_workspace = QStackedWidget()
+        self.chat_workspace.addWidget(self.chat_splitter)
+        self.chat_workspace.addWidget(self.module_host)
+        self.module_editor_active = False
+        self.chat_visible = True
+        layout.addWidget(self.chat_workspace, 1)
         self.pages.addWidget(page)
 
     def _module_card_height(self):
@@ -618,8 +624,9 @@ class ChatWindow(QMainWindow):
             self.focused_card = card
             self.composer_area.hide()
             def fit_content():
-                card.set_content_height(max(440, self.chat_scroll.viewport().height()-110))
-                self.scroll_to_card(card)
+                if self.focused_card is card and not card.in_workspace:
+                    card.set_content_height(max(440, self.chat_scroll.viewport().height()-110))
+                    self.scroll_to_card(card)
             QTimer.singleShot(0, fit_content)
         elif getattr(self, 'focused_card', None) is card:
             self.focused_card = None
@@ -635,51 +642,39 @@ class ChatWindow(QMainWindow):
         QTimer.singleShot(0, scroll)
 
     def host_module_card(self, active):
-        """编辑器活动期间把“模块结果”卡搬到不滚动的工作区，关闭后再搬回聊天流。"""
-        host = getattr(self, "module_host", None)
-        if host is None:
-            return
-        if active:
-            if self.module_card.parent() is not host:
-                self.module_host_layout.addWidget(self.module_card)
-            self.module_toggle.setChecked(True)
-            self.module_card.show()
-            host.show()
-            self.module_card.set_content_height(max(440, host.height() - 70))
-            self.chat_splitter.hide()
-            self.chat_visible = False
-            self.chat_page_layout.setSizes([0, max(1, self.height())])
-        else:
-            if self.module_card.parent() is host:
-                self.chat_layout.insertWidget(self.chat_layout.count() - 1, self.module_card)
-            host.hide()
-            self.chat_scroll.setMaximumHeight(16777215)
-            self.chat_splitter.show()
-            self.chat_visible = True
-            self.chat_page_layout.setSizes([max(1, self.height()), 0])
-        self.focus_exit.setText("展开对话")
-        self.focus_exit.setVisible(bool(active))
+        self.module_editor_active = bool(active)
+        self.focus_exit.setVisible(active)
+        self.set_chat_visible(not active)
 
     def set_chat_visible(self, show):
-        """编辑器占用窗格时，把对话流与说明行整块收起，高度全部让给模块工作区。
-
-        这是“窗格显示不全”的根因之一：聊天流、快捷入口、附件行、底部提示即使只留
-        一条，也会把 1100×700 左右的布管页面挤到需要滚动。收起后编辑器能拿到整块
-        工作区高度，需要边看图边对话时再点“对话区”放出来。
-        """
-        self.chat_visible = bool(show)
-        self.chat_splitter.setVisible(show)
-        if self.module_host.isVisible():
-            self.chat_page_layout.setSizes([
-                max(1, self.height()) * (3 if show else 0),
-                max(1, self.height()) * 10,
-            ])
+        self.chat_visible = bool(show) or not self.module_editor_active
+        card = self.module_card
+        app = QApplication.instance()
+        app.removeEventFilter(self)
+        if self.chat_visible:
+            if card.parentWidget() is self.module_host:
+                self.chat_layout.insertWidget(self.chat_layout.indexOf(self.execution_card), card)
+                card.set_workspace_mode(False)
+                card.show()
+            self.chat_workspace.setCurrentWidget(self.chat_splitter)
+            if self.module_editor_active:
+                app.installEventFilter(self)
+                self.scroll_to_card(card)
+        else:
+            if card.parentWidget() is not self.module_host:
+                if focused := getattr(self, "focused_card", None):
+                    focused.enlarge.setChecked(False)
+                self.module_host_layout.addWidget(card, 1)
+                card.set_workspace_mode(True)
+            self.module_toggle.setChecked(True)
+            card.show()
+            self.chat_workspace.setCurrentWidget(self.module_host)
+        self.focus_exit.setText("收起对话" if self.chat_visible else "展开对话")
+        self.focus_exit.setToolTip("将模块结果切换到独立编辑区" if self.chat_visible else "将模块结果放回对话记录")
+        self.schedule_layout()
 
     def toggle_chat_view(self):
-        show = not getattr(self, "chat_visible", True)
-        self.set_chat_visible(show)
-        self.focus_exit.setText("收起对话" if show else "展开对话")
-        self.focus_exit.setToolTip("收起上方对话区，把整块工作区让给编辑器" if show else "展开上方对话区，边看图边对话")
+        self.set_chat_visible(not self.chat_visible)
 
     def build_review(self):
         panel = QWidget()
@@ -1169,6 +1164,7 @@ class ChatWindow(QMainWindow):
             event.ignore()
         else:
             self.layout_closing = True
+            QApplication.instance().removeEventFilter(self)
             self.layout_timer.stop()
             self.composer_timer.stop()
             self.timer.stop()

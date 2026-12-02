@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 from typing import List, Optional, Sequence
 
-from elements_agent.models import AgentState
+from elements_agent.models import AgentState, MaterialIntent
 from elements_agent.nodes.apply import apply_changes, post_validate_writes
 from elements_agent.nodes.extract import extract_material_intents
 from elements_agent.nodes.ingest import (
@@ -61,6 +61,13 @@ def revalidate_pipeline(state: AgentState) -> AgentState:
     state.report_lines = lines
     state.ready_to_apply = ready
     return state
+
+
+def preview_file_intents(product_id: str, path: str, intents: List[MaterialIntent], source: str) -> AgentState:
+    """Continue a version-matched extraction through the regular file preview path."""
+    state = AgentState(product_id=product_id, source_paths=[path], mode="file", parse_source=source,
+                       intents=normalize_intents(merge_intents_by_source_priority(intents)))
+    return _finish_file_preview(state, [f"使用当前产品已抽取的材料候选：{len(state.intents)} 条"])
 
 
 def apply_pipeline(state: AgentState, *, allow_partial: bool = True) -> AgentState:
@@ -187,7 +194,11 @@ def _run_file_pipeline(state: AgentState) -> AgentState:
             state.ready_to_apply = False
             return state
 
-    state.changes = map_intents_to_elements(state.product_id, intents)
+    return _finish_file_preview(state, report)
+
+
+def _finish_file_preview(state: AgentState, report: List[str]) -> AgentState:
+    state.changes = map_intents_to_elements(state.product_id, state.intents)
     state.changes = validate_and_complete(state.changes)
     # 确认表需要「产品全部元件」对比：补齐未抽到的行
     state.changes = _expand_changes_to_all_elements(state.product_id, state.changes)

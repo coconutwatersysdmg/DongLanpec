@@ -60,7 +60,8 @@ def list_products(product_dir=None):
 # 核心接口：单本产品 PDF → 五张表数据
 # ------------------------------------------------------------------
 
-def run_condition_agent(pdf_path, equipment_tag=None, save_record=False):
+def run_condition_agent(pdf_path, equipment_tag=None, save_record=False,
+                        design_stage=None):
     """
     处理一本产品小 PDF，返回条件输入五张表（设计/通用/产品标准/检测/涂漆）。
 
@@ -70,6 +71,9 @@ def run_condition_agent(pdf_path, equipment_tag=None, save_record=False):
                        一本 PDF 含多台时用它挑要抽的那台。
         save_record    True 时在本机 output/records.jsonl 追加一条运行记录
                        （默认 False，不产生任何文件写入）
+        design_stage   设计阶段，"方案设计" 时不要「涂漆数据」页签。
+                       不传就读 PDF 同名 .json 元数据里的「设计阶段」；
+                       都没有则按"未知"处理（照常显示涂漆）。
 
     返回（JSON 可序列化 dict）：
         status        "ok" | "error"
@@ -78,16 +82,22 @@ def run_condition_agent(pdf_path, equipment_tag=None, save_record=False):
         product       {"tag","name","spec","page_range"}（能识别到才有）
         form          设备类型："换热器" | "容器" | None
         pform         型式代号："BKU"/"BEM"/"NEN"... | None
+        design_stage  本次采用的设计阶段（可能为空）
+        tabs          本次应该显示的表页签（方案设计不含「涂漆数据」）
         engine        "llm"（配了 API Key）| "rules"（规则解析降级）
         design_rows   设计数据行列表，字段见 INTERFACE.md
         std_rows      产品标准行
         gen_rows      通用数据行
         ndt_rows      检测数据行
-        paint_rows    涂漆数据行
+        paint_rows    涂漆数据行（即使页签不显示也照常返回，不丢数据）
         notes         各表的处理提示 {"defaults","std","gen","ndt","paint"}
         counts        统计 {"design","errors","need_confirm","manual"}
         skipped       拦掉的派生字段（程序算，不填）
     """
+    # 设计阶段：显式传入 > 产品元数据（项目管理 Agent 导出）> 未知
+    meta = product_scan.read_meta(pdf_path) if pdf_path else {}
+    stage = (design_stage or meta.get("设计阶段") or "").strip()
+
     fi = {"name": "", "kind": "", "chars": 0, "pages": 0, "path": pdf_path}
     try:
         pages, meta = file_reader.extract(pdf_path)
@@ -107,16 +117,18 @@ def run_condition_agent(pdf_path, equipment_tag=None, save_record=False):
         equipment = blocks[0].get("tag") or None
 
     try:
+        # 先判产品类型：提示词要按类型给出固定选项（焊后热处理 换热器多选 /
+        # 容器单选），proposal.build 归一化也要它（2026-11-18）
+        form = std_table.detect_form(pages)
         res = extractor.extract(
             pages, file_name=fi["name"], equipment=equipment,
-            all_blocks=blocks or None)
+            all_blocks=blocks or None, form=form)
         rows = proposal.build(
             res.get("items") or [],
             source_file=fi["name"], source_path=fi["path"],
-            source_type=fi["kind"], skipped=res.get("skipped"))
+            source_type=fi["kind"], skipped=res.get("skipped"), form=form)
 
         eq_spec = (res.get("equipment") or {}).get("spec") or ""
-        form = std_table.detect_form(pages)
         pform_code = std_table.product_form(eq_spec)
 
         # 设计数据白名单过滤（模板外参数归位通用数据）+ 模板默认值打底
@@ -130,6 +142,22 @@ def run_condition_agent(pdf_path, equipment_tag=None, save_record=False):
         if n_move:
             gen_note = (gen_note + "；%d 项自设计数据抽取结果归位" % n_move
                         ).lstrip("；")
+        # 通用数据里的固定选项校验（外径系列、是否以外径为基准的是/否、
+        # 焊后热处理等多选项）：原版都是下拉框 / 多选下拉，填了登记外的值
+        # 就是硬错误。界面版在弹窗里做，接口版在这里做，免得"界面能拦住、
+        # 接口放过去"。
+        for r in gen_rows:
+            name = r.get("param") or ""
+            if name in ps.YES_NO_PARAMS:
+                ok, why, _opts = ps.check_yes_no(r.get("value"))
+            elif name in ps.OD_SERIES_PARAMS:
+                ok, why, _opts = ps.check_od_series(r.get("value"), form)
+            elif ps.option_spec(name, form):
+                ok, why, _opts = ps.check_options(r.get("value"), name, form)
+            else:
+                continue        # 别把「外径系列」的规则套到普通参数上
+            if not ok:
+                r["errors"] = [why]
         std_rows, std_note = std_table.build_rows(pages, form)
         ndt_rows, ndt_note = ndt_paint.build_detection_rows(
             pages, form=form, pform=pform_code)
@@ -142,13 +170,18 @@ def run_condition_agent(pdf_path, equipment_tag=None, save_record=False):
             "error": "",
             "file": fi,
             "product": {
-                "tag": eq.get("tag") or "",
-                "name": eq.get("name") or "",
+                "tag": eq.get("tag") or meta.get("设备位号") or "",
+                "name": eq.get("name") or meta.get("产品名称") or "",
                 "spec": eq_spec,
-                "page_range": eq.get("page_range") or "",
+                "page_range": eq.get("page_range") or meta.get("页码范围") or "",
+                "code": meta.get("产品编号") or "",
+                "drawing_no": meta.get("图号前缀") or "",
+                "design_rev": meta.get("设计版次") or "",
             },
             "form": form,
             "pform": pform_code,
+            "design_stage": stage,
+            "tabs": std_table.table_names(form, stage),
             "engine": "llm" if config.llm_enabled() else "rules",
             "design_rows": rows,
             "std_rows": std_rows,
@@ -164,7 +197,8 @@ def run_condition_agent(pdf_path, equipment_tag=None, save_record=False):
             },
             "counts": {
                 "design": len(rows),
-                "errors": sum(1 for r in rows if r.get("errors")),
+                "errors": (sum(1 for r in rows if r.get("errors")) +
+                           sum(1 for r in gen_rows if r.get("errors"))),
                 "need_confirm": sum(1 for r in rows
                                     if r.get("tier") == proposal.TIER_CONFIRM),
                 "manual": sum(1 for r in rows
@@ -215,6 +249,7 @@ def _err_result(msg, fi, detail=""):
         "error": msg,
         "file": fi,
         "product": {}, "form": None, "pform": None, "engine": "",
+        "design_stage": "", "tabs": [],
         "design_rows": [], "std_rows": [], "gen_rows": [],
         "ndt_rows": [], "paint_rows": [],
         "notes": {}, "counts": {}, "skipped": [],

@@ -25,11 +25,13 @@ import os
 import sys
 
 from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QColor, QPixmap, QPainter, QPen, QBrush, QFont
+from PyQt5.QtGui import (QColor, QPixmap, QPainter, QPen, QBrush, QFont,
+                         QStandardItem, QStandardItemModel)
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
     QHeaderView, QLabel, QPushButton, QScrollArea, QAbstractItemView,
-    QComboBox, QWidget, QTabWidget, QMessageBox, QSizePolicy
+    QComboBox, QWidget, QTabWidget, QMessageBox, QSizePolicy, QCheckBox,
+    QStyledItemDelegate
 )
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -51,7 +53,9 @@ BG_CONFIRM = "#FAEEDA"
 BG_MANUAL = "#F4F4F1"
 BG_WHITE = "#FFFFFF"
 
-COL_PARAM, COL_SIDE, COL_VALUE, COL_TIER, COL_EV = 0, 1, 2, 3, 4
+# 设计数据表列序（2026-11-16 用户要求）：数值后面补一列只读「单位」，
+# 放在「状态/建议」之前 —— 原来单位只藏在参数名 tooltip 里，用户看不到。
+COL_PARAM, COL_SIDE, COL_VALUE, COL_UNIT, COL_TIER, COL_EV = 0, 1, 2, 3, 4, 5
 
 # ---------------- 解析依据单元格的统一排版（2026-11-05 第 22 轮） ----------------
 # 用户反馈：依据列两行文字贴在一起，字号看着比表格正文（11pt）还小，
@@ -103,6 +107,119 @@ class _ElideLabel(QLabel):
             return
         super().setText(self.fontMetrics().elidedText(
             self._full, Qt.ElideRight, max(w - 2, 10)))
+
+
+class _CheckCombo(QComboBox):
+    """多选下拉，对齐原版 funcs_cdt_input.CheckableComboBox。
+
+    原版做法：可编辑的 QComboBox + 带勾选框的 QStandardItemModel，
+    lineEdit 设只读（能看不能打字），弹窗收起时把勾中的项用「；」拼回去。
+    项只给 ItemIsEnabled | ItemIsUserCheckable（没有 ItemIsSelectable），
+    所以点一下只是切换勾选，弹窗不会关，可以连着勾好几个。
+    """
+
+    def __init__(self, options, parent=None):
+        super().__init__(parent)
+        self.options = tuple(options)
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setModel(QStandardItemModel(self))
+        for text in self.options:
+            item = QStandardItem(text)
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+            item.setData(Qt.Unchecked, Qt.CheckStateRole)
+            self.model().appendRow(item)
+        self.lineEdit().setReadOnly(True)
+        self.lineEdit().setText("")
+        self._raw = ""                       # 打开前的原始文本，用于"没勾任何项"的兜底
+        QTimer.singleShot(0, self.showPopup)  # 双击直接展开，不用再点箭头
+
+    def hidePopup(self):
+        self.lineEdit().setText(ps.MULTI_SEP.join(self.checked()))
+        super().hidePopup()
+
+    def checked(self):
+        return [self.model().item(i).text()
+                for i in range(self.model().rowCount())
+                if self.model().item(i).checkState() == Qt.Checked]
+
+    def setChecked(self, values, raw=""):
+        """按「；」拆出来的值勾选；raw 记原串，供 setModelData 判断能不能清空。"""
+        want = set(values)
+        self._raw = raw or ""
+        picked = []
+        for i in range(self.model().rowCount()):
+            item = self.model().item(i)
+            on = item.text() in want
+            item.setCheckState(Qt.Checked if on else Qt.Unchecked)
+            if on:
+                picked.append(item.text())
+        self.lineEdit().setText(ps.MULTI_SEP.join(picked))
+
+
+
+class _ComboDelegate(QStyledItemDelegate):
+    """值列的双击编辑器：命中的参数给下拉框，其它行还是原来的文本框。
+
+    QTableWidget 只能给**整列**设 delegate，不能按行设，所以这里按行号回头问
+    调用方「这行有没有固定选项」。原版这些参数本来就是 editable=False 的
+    下拉框 / 多选下拉（funcs_cdt_input.py:7183、CheckableComboBox），
+    做成下拉就不存在"填错"了（2026-11-18 用户要求）。
+    """
+
+    def __init__(self, parent, options_for):
+        super().__init__(parent)
+        self._options_for = options_for      # row_index -> (options, multi) | None
+
+    def createEditor(self, parent, option, index):
+        spec = self._options_for(index.row())
+        if not spec:
+            return super().createEditor(parent, option, index)
+        opts, multi = spec
+        if multi:
+            return _CheckCombo(opts, parent)
+        cb = QComboBox(parent)
+        cb.setEditable(False)                # 只能选，不能打字（对齐原版）
+        cb.addItems(list(opts))
+        # 当前值不在选项里（「-」公式态、导进来的怪写法）→ 放到第一项，
+        # 免得用户只是双击看一眼就被改成选项第一条
+        cur = (index.data() or "").strip()
+        if cur and cur not in opts:
+            cb.insertItem(0, cur)
+        # 双击后直接展开下拉，不用再点一次箭头
+        QTimer.singleShot(0, cb.showPopup)
+        return cb
+
+    def setEditorData(self, editor, index):
+        if isinstance(editor, _CheckCombo):
+            cur = index.data() or ""
+            editor.setChecked(ps.split_multi(cur), cur)
+            return
+        if isinstance(editor, QComboBox):
+            cur = (index.data() or "").strip()
+            i = editor.findText(cur)
+            editor.setCurrentIndex(i if i >= 0 else 0)
+            return
+        super().setEditorData(editor, index)
+
+    def setModelData(self, editor, model, index):
+        if isinstance(editor, _CheckCombo):
+            picked = editor.checked()
+            raw = (editor._raw or "").strip()
+            parts = ps.split_multi(raw)
+            # 原值是「/」「—」或认不出来的写法（抽取层塞进来的怪串）：
+            # 用户没勾任何项时保持原样，别被静默清掉 —— 清空了他也不知道为什么
+            if not picked and raw and raw not in ("/", "—", "-") \
+                    and any(p not in editor.options for p in parts):
+                model.setData(index, raw)
+                return
+            model.setData(index, ps.MULTI_SEP.join(picked))
+            return
+        if isinstance(editor, QComboBox):
+            model.setData(index, editor.currentText())
+            return
+        super().setModelData(editor, model, index)
+
 
 
 def _ev_label(text="", px=EV_L1_PX, color="#333", elide=False):
@@ -281,7 +398,7 @@ class ConfirmDialog(QDialog):
     def __init__(self, rows, source_path=None, source_type="",
                  file_name=None, equipment_note="", parent=None,
                  std_rows=None, form=None, gen_rows=None, total_pages=None,
-                 ndt_rows=None, paint_rows=None, pform=None):
+                 ndt_rows=None, paint_rows=None, pform=None, design_stage=None):
         super().__init__(parent)
         self.setWindowTitle("待确认值 — 条件输入")
         self.resize(1180, 800)
@@ -304,6 +421,14 @@ class ConfirmDialog(QDialog):
         self.paint_rows = [dict(r) for r in (paint_rows or [])]
         self._form = form or std_table.FORM_EXCH
         self._pform = pform
+        # 设计阶段：决定「涂漆数据」页签显不显示（方案设计不显示）。
+        # 来自产品元数据（项目管理 Agent 导出），读不到就按 None 处理 → 照常显示。
+        self._design_stage = (design_stage or "").strip() or None
+        # 勾上「显示全部页签」后，方案设计也把涂漆露出来（阶段填错时能救回来）。
+        # 注意：页签是**全部建好、只控制显隐**，不是按需增删——
+        # 增删会重建控件，用户在表里改的值会丢。
+        self._show_all_tabs = False
+        self._paint_tab_widget = None    # 老 Qt 走 remove/insert 时暂存控件
         self._total_pages = total_pages
         self.result_std_rows = None
         self.result_gen_rows = None
@@ -334,18 +459,36 @@ class ConfirmDialog(QDialog):
         root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(9)
 
-        head = QLabel(self._head_text())
-        head.setWordWrap(True)
-        head.setStyleSheet("font-size:14px;color:#444;background:#f5f5f2;"
-                           "border-radius:6px;padding:6px 10px;")
-        root.addWidget(head)
+        self.lbl_head = QLabel(self._head_text())
+        self.lbl_head.setWordWrap(True)
+        self.lbl_head.setStyleSheet("font-size:14px;color:#444;background:#f5f5f2;"
+                                    "border-radius:6px;padding:6px 10px;")
+        root.addWidget(self.lbl_head)
+
+        tip_row = QHBoxLayout()
+        tip_row.setContentsMargins(0, 0, 0, 0)
+        tip_row.setSpacing(10)
 
         tip = QLabel(
             "「数值」列双击可改，改完自动重新校验　·　"
             "点「解析依据」列的按钮可看它在原文哪一页、红框标出位置　·　"
             "带 * 的是必填项")
         tip.setStyleSheet("font-size:13px;color:%s;" % COLOR_MUTED)
-        root.addWidget(tip)
+        tip_row.addWidget(tip)
+        tip_row.addStretch()
+
+        # 涂漆页签被藏起来时给个入口；没有藏就不显示这个勾选框
+        self.chk_all_tabs = QCheckBox("显示全部页签")
+        self.chk_all_tabs.setCursor(Qt.PointingHandCursor)
+        self.chk_all_tabs.setStyleSheet("QCheckBox{font-size:13px;color:#555;}")
+        self.chk_all_tabs.setToolTip(
+            "设计阶段为「方案设计」时默认不显示「涂漆数据」页签。\n"
+            "勾上可临时显示出来看/改，不影响设计阶段的判断。")
+        self.chk_all_tabs.setVisible(self._paint_hidden())
+        self.chk_all_tabs.toggled.connect(self._toggle_all_tabs)
+        tip_row.addWidget(self.chk_all_tabs)
+
+        root.addLayout(tip_row)
 
         root.addWidget(self._build_tabs(), 1)
 
@@ -403,10 +546,13 @@ class ConfirmDialog(QDialog):
             bits.append("产品标准 %d" % len(self.std_rows))
         if self.ndt_rows:
             bits.append("检测数据 %d" % len(self.ndt_rows))
-        if self.paint_rows:
+        if self.paint_rows and not self._paint_hidden():
             bits.append("涂漆数据 %d" % len(self.paint_rows))
         if bits:
             parts.append("　".join(bits))
+        # 藏了页签就得说明为什么，否则用户会以为少了一张表
+        if self.paint_rows and self._paint_hidden():
+            parts.append("设计阶段为「方案设计」：不显示「涂漆数据」页签")
         return "　·　".join(parts)
 
     def _build_tabs(self):
@@ -428,6 +574,9 @@ class ConfirmDialog(QDialog):
             "margin-right:2px;font-size:15px;}"
             "QTabBar::tab:selected{background:#fff;color:#185FA5;font-weight:600;}")
         # 页签顺序用户 2026-11-05 定的：产品标准 | 设计数据 | 通用数据 | 无损检测 | 涂漆数据
+        # 这里**全部建出来**（不只是该显示的），方案设计时再把涂漆页签隐藏。
+        # 为什么不直接不建：勾/取消「显示全部页签」要能来回切，
+        # 若靠增删页签实现，控件会被重建，用户在表里改的值就丢了。
         for name in std_table.table_names(self._form):
             if name == "设计数据":
                 self.tabs.addTab(self._build_table(), name)
@@ -443,7 +592,49 @@ class ConfirmDialog(QDialog):
                 ph = QLabel("　「%s」页签待接入（该表的数据来源下一步做）" % name)
                 ph.setStyleSheet("font-size:15px;color:#a0a09a;padding:18px;")
                 self.tabs.addTab(ph, name)
+        self._apply_tab_visibility()
         return self.tabs
+
+    # ---------------- 页签显隐（涂漆数据） ----------------
+
+    def _paint_hidden(self):
+        """当前该不该藏涂漆页签：方案设计 + 没勾「显示全部页签」。"""
+        return std_table.hide_paint(self._design_stage) and not self._show_all_tabs
+
+    def _paint_tab_index(self):
+        for i in range(self.tabs.count()):
+            if self.tabs.tabText(i) == "涂漆数据":
+                return i
+        return -1
+
+    def _apply_tab_visibility(self):
+        """
+        只改显隐，不增删页签——增删会重建控件、丢掉用户已经改过的值。
+        Qt 5.15 有 setTabVisible；老版本退回 remove/insert（控件本身不销毁）。
+        """
+        i = self._paint_tab_index()
+        if i < 0:
+            return
+        hide = self._paint_hidden()
+        try:
+            self.tabs.setTabVisible(i, not hide)
+        except AttributeError:
+            if hide and self.tabs.count() > i:
+                self._paint_tab_widget = self.tabs.widget(i)
+                self.tabs.removeTab(i)
+            elif not hide and getattr(self, "_paint_tab_widget", None):
+                self.tabs.insertTab(self.tabs.count(), self._paint_tab_widget,
+                                    "涂漆数据")
+        # 正停在被藏掉的那页就跳回第一页，别让用户对着空白
+        if hide and self.tabs.currentIndex() == i:
+            self.tabs.setCurrentIndex(0)
+
+    def _toggle_all_tabs(self, checked):
+        self._show_all_tabs = bool(checked)
+        self._apply_tab_visibility()
+        # 表头那句"不显示涂漆"要跟着变
+        if hasattr(self, "lbl_head"):
+            self.lbl_head.setText(self._head_text())
 
     # ---------------- 多值表（检测数据 / 涂漆数据） ----------------
 
@@ -700,6 +891,27 @@ class ConfirmDialog(QDialog):
                 return r
         return None
 
+    def _sync_paint_exec_std(self):
+        """
+        产品标准「涂漆标准」→ 涂漆数据「执行标准/规范」实时同步。
+
+        原版出处：funcs_cdt_input.handle_cross_table_triggers（6528-6551）——
+        在产品标准表改「涂漆标准」那一行，立即把值写进涂漆表 0 行 2 列并提示
+        「[涂漆数据]执行标准/规范已自动刷新」。原版是在涂漆表**渲染时**取值、
+        编辑时**联动刷新**；agent 的涂漆表初值在 _build_paint_table 里读，
+        这里补上「改完立刻刷」这一半（2026-11-15 用户指出）。
+
+        落库口径：执行标准本来就不存在涂漆行里，它是产品标准表「涂漆标准」
+        那个值，所以这里只刷显示，不重复存一份。
+        """
+        it = getattr(self, "_paint_exec_item", None)
+        if it is None:
+            return
+        row = self._paint_exec_std_row()
+        val = ((row or {}).get("value") or "").strip()
+        if it.text() != val:
+            it.setText(val)          # 只刷新值，tooltip 保持原样
+
     def _build_paint_table(self, rows):
         """
         涂漆数据专用表，结构对齐主项目条件输入界面（2026-11-10 用户要求）：
@@ -785,6 +997,7 @@ class ConfirmDialog(QDialog):
         ev.setFlags(ev.flags() & ~Qt.ItemIsEditable)   # 默认 flags 带可编辑，须显式清掉
         ev.setToolTip("取自产品标准页签的「涂漆标准」，在该页签里修改")
         ht.setItem(0, 2, ev)
+        self._paint_exec_item = ev      # 供产品标准页签改「涂漆标准」时联动刷新
         ht.setSpan(0, 2, 1, n_data - 2)
         for c in (n_col - 2, n_col - 1):
             hitem(0, c, "", 1, 1, bold=False, color="#fff", bg="#fff")
@@ -968,9 +1181,10 @@ class ConfirmDialog(QDialog):
         t.setCellWidget(i, col, box)
 
     def _build_gen_table(self):
-        """通用数据页签：参数名称|值|状态/建议|解析依据。值列可改。"""
-        t = QTableWidget(len(self.gen_rows), 4)
-        t.setHorizontalHeaderLabels(["参数名称", "数值", "状态/建议", "解析依据"])
+        """通用数据页签：参数名称|值|单位|状态/建议|解析依据。值列可改。"""
+        t = QTableWidget(len(self.gen_rows), 5)
+        t.setHorizontalHeaderLabels(
+            ["参数名称", "数值", "单位", "状态/建议", "解析依据"])
         t.verticalHeader().setVisible(False)
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
         t.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -987,15 +1201,19 @@ class ConfirmDialog(QDialog):
         h.setSectionResizeMode(0, QHeaderView.Interactive)
         h.setSectionResizeMode(1, QHeaderView.Fixed)
         h.setSectionResizeMode(2, QHeaderView.Fixed)
-        h.setSectionResizeMode(3, QHeaderView.Stretch)
+        h.setSectionResizeMode(3, QHeaderView.Fixed)
+        h.setSectionResizeMode(4, QHeaderView.Stretch)
         t.setColumnWidth(0, 240)    # 与设计数据表参数列同宽（2026-11-10 用户要求）
-        t.setColumnWidth(1, 290)
-        t.setColumnWidth(2, 112)
+        t.setColumnWidth(1, 230)    # 让出 74px 给「单位」列（2026-11-16）
+        t.setColumnWidth(2, 74)
+        t.setColumnWidth(3, 112)
         t.verticalHeader().setDefaultSectionSize(EV_ROW_H)
         t.itemChanged.connect(self._on_gen_item_changed)
         t.doubleClicked.connect(self._on_gen_double_click)
+        # 值列：固定选项的参数（是否以外径为基准）双击弹下拉，只能选 是/否
+        t.setItemDelegateForColumn(1, _ComboDelegate(t, self._gen_combo_options))
         self.gen_table = t
-        self._fill_kv_table(t, self.gen_rows)
+        self._fill_kv_table(t, self.gen_rows, with_unit=True)
         return t
 
     def _build_std_table(self):
@@ -1030,11 +1248,17 @@ class ConfirmDialog(QDialog):
         self._fill_kv_table(t, self.std_rows)
         return t
 
-    def _fill_kv_table(self, t, rows):
+    def _fill_kv_table(self, t, rows, with_unit=False):
         """产品标准/通用数据共用的四列填充：参数名称|值|状态/建议|解析依据。
+
+        通用数据加一列只读「单位」（2026-11-16 用户要求）：值与状态之间，
+        产品标准表不传 with_unit —— 规范代号没有单位概念。
 
         「状态/建议」列承接原来的来源三态（PDF 解析 / 默认值 / 冲突），
         「解析依据」列放原文出处（第 N 页 / 原文写法 / 未提及）。"""
+        i_unit = 2 if with_unit else None
+        i_tier = 3 if with_unit else 2
+        i_ev = 4 if with_unit else 3
         tier_text = {std_table.SRC_PDF: "已解析",
                      std_table.SRC_DEFAULT: "默认值",
                      std_table.SRC_CONFLICT: "需确认",
@@ -1047,48 +1271,84 @@ class ConfirmDialog(QDialog):
                       std_table.SRC_MANUAL: "#185FA5"}
         t.blockSignals(True)
         for i, r in enumerate(rows):
+            # 固定选项参数的枚举校验（是/否 开关、外径系列）。放在填充时跑，
+            # 不依赖上游算过没有：值就在表里，画的时候顺手判一次最不容易走样。
+            if with_unit:
+                self._check_kv_row(r)
+
             it = QTableWidgetItem(r["param"])
             it.setFont(QFont("Microsoft YaHei", 11))
             it.setToolTip(r.get("reason") or "")
             t.setItem(i, 0, it)
 
             v = QTableWidgetItem(r.get("value") or "")
-            if r.get("source") == std_table.SRC_NA:
-                v.setToolTip("按联动判定不适用，故填「/」。"
-                             "如实际需要填外径，双击改成数值即可")
+            if r.get("errors"):
+                v.setToolTip("；".join(r["errors"]))
+            elif r.get("source") == std_table.SRC_NA:
+                v.setToolTip("「是否以外径为基准」为否 → 本参数不适用，按惯例填「/」。"
+                             "要填就先在上面的开关改成「是」，这里会自动解锁并还原原值")
             else:
                 v.setToolTip("双击可改" if r.get("source") != std_table.SRC_DEFAULT
                              else "PDF 未提及，默认值。如实际不同可双击改")
+            v.setToolTip(self._with_options_hint(r, v.toolTip()))
+            if r.get("source") == std_table.SRC_NA or r.get("locked"):
+                # 开关为「否」时这两行本就不该填（原版也是无条件置「/」），
+                # 锁成只读，免得用户填完被联动冲掉还不知道为什么
+                v.setFlags(v.flags() & ~Qt.ItemIsEditable)
+                v.setForeground(QColor("#8a8a8a"))
             t.setItem(i, 1, v)
 
-            # 状态/建议：来源三态（绿/灰/黄）
-            s = QTableWidgetItem(tier_text.get(r["source"], r["source"]))
+            if i_unit is not None:
+                u = QTableWidgetItem(r.get("unit") or "")
+                u.setTextAlignment(Qt.AlignCenter)
+                u.setForeground(QColor("#777"))
+                u.setToolTip("单位：%s" % r["unit"] if r.get("unit") else "该参数无单位")
+                u.setFlags(u.flags() & ~Qt.ItemIsEditable)  # 只读，别让人改单位
+                t.setItem(i, i_unit, u)
+
+            # 状态/建议：来源三态（绿/灰/黄）；取值不合法时优先报错
+            if r.get("errors"):
+                s = QTableWidgetItem("错误")
+                s.setForeground(QColor(COLOR_ERR))
+            else:
+                s = QTableWidgetItem(tier_text.get(r["source"], r["source"]))
+                s.setForeground(QColor(tier_color.get(r["source"], "#333")))
             s.setTextAlignment(Qt.AlignCenter)
-            s.setForeground(QColor(tier_color.get(r["source"], "#333")))
-            t.setItem(i, 2, s)
+            t.setItem(i, i_tier, s)
 
             # 解析依据：对齐设计数据/项目管理版 —— 两行文字 +「点击查看」按钮
-            self._set_kv_evidence_cell(t, i, r)
+            self._set_kv_evidence_cell(t, i, r, i_ev)
 
-            if r["source"] == std_table.SRC_CONFLICT:
-                for c in range(3):      # 第 3 列是依据控件，没有 item 可上色
-                    t.item(i, c).setBackground(QColor(BG_CONFIRM))
+            if r.get("errors"):
+                bg = BG_ERR
+            elif r["source"] == std_table.SRC_CONFLICT:
+                bg = BG_CONFIRM
+            else:
+                bg = None
+            if bg:
+                cols = [0, 1, i_tier] + ([i_unit] if i_unit is not None else [])
+                for c in cols:          # 依据列是控件，没有 item 可上色
+                    it = t.item(i, c)
+                    if it:
+                        it.setBackground(QColor(bg))
         t.blockSignals(False)
         # 行高交给 defaultSectionSize(EV_ROW_H)：resizeRowsToContents()
         # 不认 cellWidget 里的布局，会把两行依据重新压回 40px 以内
         return t
 
-    def _set_kv_evidence_cell(self, t, i, r):
+    def _set_kv_evidence_cell(self, t, i, r, col=3):
         """
         产品标准/通用数据的解析依据单元格，结构对齐设计数据/项目管理版：
           左边两行文字：第 N 页（共 M 页） / 原文写法：xxx（灰色小字）
           右边一个「点击查看」按钮，点开整页截图红框定位
         默认值打底的行没有原文依据 → 「默认值（原文未提及）」，不给按钮。
 
+        col：依据列下标。产品标准 3（4 列），通用数据 4（多了「单位」列）。
+
         注意顺序：必须先 addLayout(lab_col) 再 addWidget(btn)。
         反过来写按钮会跑到最左边（2026-11-05 踩过）。
         """
-        t.removeCellWidget(i, 3)
+        t.removeCellWidget(i, col)
         box = QWidget()
         lay = QHBoxLayout(box)
         lay.setContentsMargins(8, 4, 6, 4)
@@ -1138,7 +1398,7 @@ class ConfirmDialog(QDialog):
         if btn is not None:
             lay.addWidget(btn, 0, Qt.AlignVCenter)
         box.setStyleSheet("QWidget{background:transparent;}")
-        t.setCellWidget(i, 3, box)
+        t.setCellWidget(i, col, box)
 
     def _on_std_double_click(self, idx):
         if idx.column() == 1:
@@ -1162,6 +1422,9 @@ class ConfirmDialog(QDialog):
             r["reason"] = "人工填写（原判定：不适用）"
         if r.get("param") in std_table.na_switches():
             QTimer.singleShot(0, self._refresh_std_table)
+        # 涂漆标准 → 涂漆数据「执行标准/规范」联动（原版 handle_cross_table_triggers）
+        if r.get("param") == "涂漆标准":
+            self._sync_paint_exec_std()
 
     def _on_gen_item_changed(self, item):
         if self._loading or item.column() != 1:
@@ -1178,6 +1441,11 @@ class ConfirmDialog(QDialog):
         # 改的是联动开关（如「是否以外径为基准」）→ 外径那行要跟着变
         if r.get("param") in std_table.na_switches() or \
                 r.get("param") == "外径系列":
+            QTimer.singleShot(0, self._refresh_gen_table)
+            return
+        # 固定选项参数（焊后热处理等多选、绝热类型等）：值改了就重判一次，
+        # 否则填错了红底和「确认」按钮的状态要等下一次整表刷新才更新
+        if ps.option_spec(r.get("param"), self._form):
             QTimer.singleShot(0, self._refresh_gen_table)
 
     def _refresh_gen_table(self):
@@ -1196,7 +1464,9 @@ class ConfirmDialog(QDialog):
                 self._autofill_outer_rows()
             except Exception:
                 pass
-            self._fill_kv_table(self.gen_table, self.gen_rows)
+            self._fill_kv_table(self.gen_table, self.gen_rows, with_unit=True)
+            # 填的时候 _check_kv_row 已把 errors 写回行里，这里只刷新汇总/按钮
+            self._update_summary()
         finally:
             self._loading = False
 
@@ -1211,8 +1481,9 @@ class ConfirmDialog(QDialog):
             self._loading = False
 
     def _build_table(self):
-        t = QTableWidget(len(self.rows), 5)
-        t.setHorizontalHeaderLabels(["参数名称", "侧位", "数值", "状态/建议", "解析依据"])
+        t = QTableWidget(len(self.rows), 6)
+        t.setHorizontalHeaderLabels(
+            ["参数名称", "侧位", "数值", "单位", "状态/建议", "解析依据"])
         t.verticalHeader().setVisible(False)
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
         t.setEditTriggers(QAbstractItemView.NoEditTriggers)   # 只有值列单独放开
@@ -1234,17 +1505,22 @@ class ConfirmDialog(QDialog):
         h.setSectionResizeMode(COL_PARAM, QHeaderView.Interactive)
         h.setSectionResizeMode(COL_SIDE, QHeaderView.Fixed)
         h.setSectionResizeMode(COL_VALUE, QHeaderView.Fixed)
+        h.setSectionResizeMode(COL_UNIT, QHeaderView.Fixed)
         h.setSectionResizeMode(COL_TIER, QHeaderView.Fixed)
         h.setSectionResizeMode(COL_EV, QHeaderView.Stretch)
         t.setColumnWidth(COL_PARAM, 240)
-        t.setColumnWidth(COL_SIDE, 68)
-        t.setColumnWidth(COL_VALUE, 150)
+        t.setColumnWidth(COL_SIDE, 62)
+        t.setColumnWidth(COL_VALUE, 132)
+        t.setColumnWidth(COL_UNIT, 74)
         t.setColumnWidth(COL_TIER, 112)
         # 行高统一给 EV_ROW_H：依据列是「两行文字 + 按钮」的控件，
         # resizeRowsToContents() 不把控件布局算进去，用它定行高两行会挤成一坨
         t.verticalHeader().setDefaultSectionSize(EV_ROW_H)
         t.itemChanged.connect(self._on_item_changed)
         t.doubleClicked.connect(self._on_double_click)
+        # 值列：容器的「是否以外径为基准*」也走下拉（设计数据页签）
+        t.setItemDelegateForColumn(
+            COL_VALUE, _ComboDelegate(t, self._design_combo_options))
         self.table = t
         return t
 
@@ -1278,7 +1554,7 @@ class ConfirmDialog(QDialog):
                 val = "—"
             v = QTableWidgetItem(val)
             v.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            v.setToolTip(r.get("reason") or "")
+            v.setToolTip(self._with_options_hint(r, r.get("reason") or ""))
             v.setFlags(v.flags() | Qt.ItemIsEditable)
             if r.get("locked"):
                 # 联动锁定（绝热类型=「无」）：清值 + 不可编辑 + 灰字，
@@ -1287,10 +1563,24 @@ class ConfirmDialog(QDialog):
                 v.setForeground(QColor("#a0a09a"))
             self.table.setItem(i, COL_VALUE, v)
 
-            # 档位
-            tier = QTableWidgetItem(proposal.TIER_LABEL.get(r["tier"], r["tier"]))
+            # 单位（只读，2026-11-16 用户要求）：数值列后面直接给出，
+            # 不用再去参数名 tooltip 里找。无单位参数留空，不写「—」——
+            # 「—」在本界面是「模板就是破折号」的真实值语义，别混用。
+            u = QTableWidgetItem(r.get("unit") or "")
+            u.setTextAlignment(Qt.AlignCenter)
+            u.setForeground(QColor("#777"))
+            u.setToolTip("单位：%s" % r["unit"] if r.get("unit") else "该参数无单位")
+            u.setFlags(u.flags() & ~Qt.ItemIsEditable)   # 默认带可编辑标志，必须显式去掉
+            self.table.setItem(i, COL_UNIT, u)
+
+            # 档位（不适用联动值和通用数据表一样显示「不适用」，别看着像没联动）
+            if r.get("source") == std_table.SRC_NA:
+                tier = QTableWidgetItem("不适用")
+                tier.setForeground(QColor("#8a8a8a"))
+            else:
+                tier = QTableWidgetItem(proposal.TIER_LABEL.get(r["tier"], r["tier"]))
+                tier.setForeground(QColor(proposal.TIER_COLOR.get(r["tier"], "#333")))
             tier.setTextAlignment(Qt.AlignCenter)
-            tier.setForeground(QColor(proposal.TIER_COLOR.get(r["tier"], "#333")))
             self.table.setItem(i, COL_TIER, tier)
 
             # 解析依据（按钮）
@@ -1314,6 +1604,63 @@ class ConfirmDialog(QDialog):
                 "%s（%s）" % (a.get("value"), a.get("file") or "") for a in r["alts"]))
         return "\n".join(bits)
 
+    def _gen_combo_options(self, row):
+        """通用数据页签第 row 行值格的下拉选项；None = 仍是普通文本框。
+
+        _ComboDelegate 是整列挂的，只能回头按行号判断——只有原版
+        editable=False 的那几个参数（是/否、外径系列、焊后热处理等多选）
+        该给下拉，其余参数照常自由填。口径统一问 ps.option_spec，
+        跟校验层、接口层是同一份，不会两边对不上。
+        """
+        if not (0 <= row < len(getattr(self, "gen_rows", None) or [])):
+            return None
+        return ps.option_spec(self.gen_rows[row].get("param"), self._form)
+
+    def _design_combo_options(self, row):
+        """设计数据页签第 row 行值格的下拉选项（容器的开关在这里）。"""
+        if not (0 <= row < len(getattr(self, "rows", None) or [])):
+            return None
+        return ps.option_spec(self.rows[row].get("param"), self._form)
+
+    def _with_options_hint(self, r, tip):
+        """「只能选固定值」的参数，在 tooltip 里亮出可选值。
+
+        原版是下拉框，点开就看见能选什么；不写出来只能靠猜
+        （2026-11-18 用户要求加校验时一并补上）。
+        """
+        spec = ps.option_spec(r.get("param"), self._form)
+        if not spec:
+            return tip
+        opts, multi = spec
+        hint = ("双击勾选，可多选（多个用「%s」隔开）" % ps.MULTI_SEP
+                if multi else "双击从下拉里选")
+        return ("%s\n可选：%s" % (tip or hint, " / ".join(opts)))
+
+    def _check_kv_row(self, r):
+        """通用数据 / 产品标准单行的取值校验（固定选项参数的枚举）。
+
+        为什么不复用 param_spec.validate：那一套是给设计数据准备的 —— payload
+        带侧位、返回的 row 号对应 self.rows，硬套到通用数据表上行号会错位。
+        这里跑三条：外径系列、「是否以外径为基准」的是/否、
+        焊后热处理这类多选（2026-11-18 用户要求限制输入）。
+        界面虽然给了下拉框，抽取层和接口仍可能塞进别的写法，所以填的时候
+        顺手再判一次。结果写回 r["errors"]，汇总条和「确认」按钮都靠它。
+        """
+        r.pop("errors", None)
+        name = r.get("param") or ""
+        if name in ps.YES_NO_PARAMS:
+            ok, why, _opts = ps.check_yes_no(r.get("value"))
+        elif name in ps.OD_SERIES_PARAMS:
+            ok, why, _opts = ps.check_od_series(r.get("value"), self._form)
+        elif ps.option_spec(name, self._form):
+            ok, why, _opts = ps.check_options(r.get("value"), name, self._form)
+        else:
+            return None
+        if ok:
+            return None
+        r["errors"] = [why]
+        return why
+
     def _set_evidence_cell(self, i, r):
         """
         解析依据列，对齐项目管理 Agent 的设计（2026-11-05 用户要求）：
@@ -1329,7 +1676,14 @@ class ConfirmDialog(QDialog):
         lab_col = QVBoxLayout()
         lab_col.setSpacing(EV_LINE_GAP)     # 两行之间留白，别贴在一起
 
-        if r.get("from_default"):
+        if r.get("source") == std_table.SRC_NA:
+            # 联动判定不适用（容器设计数据的外径*/外径系列*）：不是解析失败，
+            # 也不该伪装成「默认值」
+            l1 = _ev_label("按联动判定不适用", EV_L1_PX, COLOR_MUTED)
+            l1.setToolTip(r.get("reason") or "")
+            lab_col.addWidget(l1)
+            btn = None
+        elif r.get("from_default"):
             l1 = _ev_label("默认值（原文未提及）", EV_L1_PX, COLOR_MUTED)
             lab_col.addWidget(l1)
             btn = None
@@ -1393,6 +1747,12 @@ class ConfirmDialog(QDialog):
         r = self.rows[i]
         old = (r.get("value") or "").strip()
         r["value"] = text
+        # 原来是不适用联动值、用户手改了 → 记成人工值：
+        # 之后开关再来回切也不覆盖、不撤回（不能被 na_prev 冲掉人的输入）
+        if r.get("source") == std_table.SRC_NA and text != "/":
+            r["source"] = std_table.SRC_MANUAL
+            r["reason"] = "人工填写（原判定：不适用）"
+            r.pop("na_prev", None)
         # 手改过 → 原文依据不再对应这个新值
         r["evidence"] = {}
         self._set_evidence_cell(i, r)
@@ -1412,10 +1772,30 @@ class ConfirmDialog(QDialog):
             self._link_weld_factor(r.get("side"), text)
         elif name == "绝热类型":
             self._link_insulation(r.get("side"), old, text)
-        elif name == "公称直径*" and text:
+        elif name in ("公称直径*", "外径系列*") and text:
             # 外径在通用数据页签（容器无通用数据则在设计数据的外径*行），
-            # 重画走 singleShot（itemChanged 调用栈里不能重画表格）
+            # 重画走 singleShot（itemChanged 调用栈里不能重画表格）。
+            # 外径系列* 也要重算：原版改系列就重算外径（容器口径），
+            # 2026-11-18 加外径系列校验时一并接上。
             QTimer.singleShot(0, self._autofill_outer_refresh)
+        elif name in std_table.na_switches():
+            # 容器的「是否以外径为基准*」在设计数据页签（换热器那个在通用数据）
+            QTimer.singleShot(0, self._refresh_design_na)
+
+    def _refresh_design_na(self):
+        """设计数据页签里的联动开关改过 → 重算不适用规则并重画。
+
+        容器没有通用数据表，外径系列*/外径* 和开关都在这个页签里
+        （原版 funcs_cdt_input.py:5414-5424）；换热器这里没这个开关，空转。
+        """
+        self._loading = True
+        try:
+            if not std_table.reeval_na_rules(self.rows):
+                return
+            self._fill_rows()
+            self._repaint()
+        finally:
+            self._loading = False
 
     def _link_weld_factor(self, side, factor_val):
         """焊接接头系数* → 检测数据 R.T. 行对应侧三段（原版函数直接调）。"""
@@ -1500,6 +1880,13 @@ class ConfirmDialog(QDialog):
             """写一行外径 + 可选的系列行；跳过「/」（联动判定不适用）。"""
             if tgt is None or (tgt.get("value") or "").strip() == "/":
                 return False
+            # 系列填错了就别往下算：compute_outer 查不到映射会返回系列 "-"，
+            # 直接把用户填错的串盖成 "-"，字段上的红色错误跟着消失，
+            # 看着像"自己变对了"（2026-11-18 加外径系列校验时踩到）。
+            # 让错误留在界面上，等用户改对再算。
+            if ser_row is not None and not ps.check_od_series(
+                    ser_row.get("value"), self._form)[0]:
+                return False
             outer, series = linkage.compute_outer(
                 dn, (ser_row.get("value") if ser_row else "") or "")
             if outer is None:
@@ -1542,7 +1929,7 @@ class ConfirmDialog(QDialog):
         try:
             if self._autofill_outer_rows():
                 if getattr(self, "gen_table", None) is not None:
-                    self._fill_kv_table(self.gen_table, self.gen_rows)
+                    self._fill_kv_table(self.gen_table, self.gen_rows, with_unit=True)
                 else:
                     self._fill_rows()
                     self._repaint()
@@ -1631,12 +2018,16 @@ class ConfirmDialog(QDialog):
     # ---------------- 校验 ----------------
 
     def _revalidate(self):
-        """重新跑一遍 param_spec.validate，刷新颜色和汇总。"""
+        """重新跑一遍 param_spec.validate，刷新颜色和汇总。
+
+        form 要传：外径系列的可选值按产品类型不同（换热器 英制/公制，
+        容器 欧标/美标/-），不传只能给并集，验不出填错类型的情况。
+        """
         payload = [{"param": r["param"], "side": r["side"],
                     "value": r.get("value") or "", "unit": r.get("unit") or ""}
                    for r in self.rows]
         try:
-            errs, warns = ps.validate(payload)
+            errs, warns = ps.validate(payload, form=self._form)
         except Exception:
             errs, warns = [], []
 
@@ -1652,10 +2043,18 @@ class ConfirmDialog(QDialog):
             if i is not None and 0 <= i < len(self.rows):
                 self.rows[i]["warnings"].append(w.get("reason", ""))
 
-        self._repaint()
+        # 通用数据页签（换热器的外径系列在这里）走单独一遍
+        for r in (self.gen_rows or []):
+            self._check_kv_row(r)
 
-        n_err = len(errs)
-        n_warn = len(warns)
+        self._repaint()
+        self._update_summary()
+
+    def _update_summary(self):
+        """底部汇总条 +「确认」按钮可用性。错误含设计数据 + 通用数据两个页签。"""
+        n_err = (sum(len(r.get("errors") or []) for r in self.rows) +
+                 sum(len(r.get("errors") or []) for r in (self.gen_rows or [])))
+        n_warn = sum(len(r.get("warnings") or []) for r in self.rows)
         n_auto = sum(1 for r in self.rows if r["tier"] == proposal.TIER_AUTO)
         n_cfm = sum(1 for r in self.rows if r["tier"] == proposal.TIER_CONFIRM)
         n_man = sum(1 for r in self.rows if r["tier"] == proposal.TIER_MANUAL)
@@ -1683,6 +2082,12 @@ class ConfirmDialog(QDialog):
                         for a in r["alts"])
                 self.table.item(i, COL_TIER).setText("错误")
                 self.table.item(i, COL_TIER).setForeground(QColor(COLOR_ERR))
+            elif r.get("source") == std_table.SRC_NA:
+                # 联动判定不适用（容器设计数据的外径*/外径系列*）：
+                # 和通用数据表口径一致，别显示成「需确认/待补充」
+                bg, tip = BG_WHITE, r.get("reason") or ""
+                self.table.item(i, COL_TIER).setText("不适用")
+                self.table.item(i, COL_TIER).setForeground(QColor(COLOR_MUTED))
             elif r["tier"] == proposal.TIER_CONFIRM:
                 bg, tip = BG_CONFIRM, r.get("reason") or ""
                 self.table.item(i, COL_TIER).setText(proposal.TIER_LABEL[proposal.TIER_CONFIRM])
@@ -1699,7 +2104,7 @@ class ConfirmDialog(QDialog):
             if r.get("warnings"):
                 tip = (tip + "；" if tip else "") + "；".join(r["warnings"])
 
-            for c in (COL_SIDE, COL_VALUE, COL_TIER):
+            for c in (COL_SIDE, COL_VALUE, COL_UNIT, COL_TIER):
                 it = self.table.item(i, c)
                 if it:
                     it.setBackground(QColor(bg))
