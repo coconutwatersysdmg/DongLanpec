@@ -6,18 +6,25 @@ BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE / "vendor" / "tube_agent"))
 
 from db.production import ProductionRepository  # noqa: E402
+from db.legacy_save_sql import (  # noqa: E402
+    plate_form_image_path, tube_sheet_image_path,
+)
+
+# 正式程序落库路径：管板形式静态目录 + 首字母子目录 + 类型名；连接页正斜杠绝对路径。
+SHEET_IMAGE = plate_form_image_path("a")
+CONN_IMAGE = tube_sheet_image_path("强度焊接加贴胀管孔结构", "整体管板.png")
 
 payload = {
     "product_id": "P001", "project_id": "J001", "product_type": "AEU",
     "sheet_form": {
         "parameters": {"R1": "12", "R2": "8"},
-        "管板类型": "a", "image": "/static/plate_form/a.png",
+        "管板类型": "a", "image": SHEET_IMAGE,
         "rows": [["管板类型", "a型管板"], ["R1", "12"], ["R2", "8"]],
     },
     "tube_connection": {
         "parameters": {"壳程侧坡口深度 H": "5"},
         "方式": "强度焊接加贴胀管孔结构", "管板类型": "整体管板",
-        "image": "/static/tube_sheet/a.png",
+        "image": CONN_IMAGE,
         "rows": [["管板连接方式", "强度焊接加贴胀管孔结构"],
                  ["管板类型", "整体管板"], ["壳程侧坡口深度 H", "5"]],
     },
@@ -73,6 +80,11 @@ checks = [
     ("结果表raw展开", has("布管结果表", "DNs")),
     ("结果表centers", has("布管结果表", "centers")),
     ("数量表_显示", has("布管数量表_显示")),
+    ("管板形式路径=static/管板与壳体、管箱的连接/a/a.png",
+     any(p[1] == SHEET_IMAGE for s, p in plan
+         if "管板形式表" in s and s.startswith("INSERT"))),
+    ("管板连接路径=static/连接方式/整体管板.png（正斜杠）",
+     has("管板连接表", "/强度焊接加贴胀管孔结构/整体管板.png")),
 ]
 for name, ok in checks:
     print(("PASS" if ok else "FAIL"), name)

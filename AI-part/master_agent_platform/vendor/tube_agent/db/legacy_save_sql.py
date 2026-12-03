@@ -16,7 +16,47 @@ SQL 本身不再靠字符串拼接，而是用 %s 占位（值完全一致，避
 """
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Iterable
+
+# 平台 bundle/static 根（与 stages.STATIC 一致）；落库路径都基于它生成。
+STATIC_ROOT = Path(__file__).resolve().parents[1] / "bundle" / "static"
+
+
+def plate_form_image_path(plate_type: str, static_root: Path | str | None = None) -> str:
+    """管板形式示意图落库路径，照抄正式程序 My_Piping.py:20652-20664。
+
+    正式程序：
+        cleaned = plate_type.replace("型管板", "")
+        image_name = f"{cleaned}.png"
+        first_char = image_name[0]
+        image_path = os.path.abspath(
+            os.path.join(current_dir, "static", "管板与壳体、管箱的连接", first_char, image_name)
+        )
+    正式程序用原生 os.path.abspath（Windows 上反斜杠、不 replace），这里保持一致。
+    """
+    cleaned = str(plate_type or "").replace("型管板", "").strip()
+    if not cleaned:
+        return ""
+    image_name = f"{cleaned}.png"
+    first_char = image_name[0]
+    root = Path(static_root) if static_root is not None else STATIC_ROOT
+    return os.path.abspath(str(root / "管板与壳体、管箱的连接" / first_char / image_name))
+
+
+def tube_sheet_image_path(mode: str, plate_image_name: str,
+                          static_root: Path | str | None = None) -> str:
+    """管板连接示意图落库路径，照抄 My_Piping.py:20201-20208。
+
+    正式程序取选中 label.image_path = os.path.abspath(path).replace("\\\\", "/")，
+    路径形如 static/{连接方式}/{图片}.png。平台无 GUI label，按连接方式 + 管板类型推断。
+    """
+    name = str(plate_image_name or "")
+    if not name:
+        return ""
+    root = Path(static_root) if static_root is not None else STATIC_ROOT
+    return os.path.abspath(str(root / str(mode or "") / name)).replace("\\", "/")
 
 # ---------------------------------------------------------------------------
 # 正式程序 tube_sheet_connection.py:41 _TUBE_CONN_PARAM_NAME_ALIASES

@@ -32,6 +32,9 @@ from .view import LayoutGraphicsView
 
 STATIC = Path(__file__).resolve().parent / "static"
 
+# 正式程序示意图落库路径的规则在 db.legacy_save_sql 里集中照抄，这里只做转发。
+from db.legacy_save_sql import plate_form_image_path, tube_sheet_image_path
+
 TUBE_CONNECTION_MODES = (
     "强度焊接加贴胀管孔结构",
     "机械胀接管孔结构",
@@ -599,10 +602,13 @@ class SheetFormStage(StagePage):
 
     def to_payload(self) -> dict:
         values = self.values()
+        plate_type = values.get("管板类型", "a")
         return {
             "parameters": values,
-            "管板类型": values.get("管板类型", "a"),
-            "image": (STATIC / "plate_form" / f"{values.get('管板类型', 'a')}.png").as_posix(),
+            "管板类型": plate_type,
+            # 保存的示意图路径照抄正式程序 build_sql_for_tube_form，
+            # 指向 static/管板与壳体、管箱的连接/{首字母}/{类型}.png 的绝对路径。
+            "image": plate_form_image_path(plate_type),
             "布管限定圆 DL": _number(self._dl_text(), self.dn),
             "R2": _number(values.get("R2"), 8.0),
         }
@@ -731,8 +737,21 @@ class TubeConnectionStage(StagePage):
             "rows": ordered,
             "方式": mode,
             "管板类型": plate_type,
-            "image": (STATIC / "tube_sheet" / image_name).as_posix(),
+            # 保存路径照抄正式程序：static/{连接方式}/{图片}.png 的绝对路径（正斜杠）。
+            # 对"强度焊接的焊缝形式"/"内孔焊接头形式"这类无整体/复合图的方式，
+            # 正式程序取选中的那张 a/b/c...；平台无 GUI label，按管板类型推断。
+            "image": tube_sheet_image_path(
+                mode,
+                image_name if (STATIC / mode / image_name).exists()
+                else self._first_mode_image_name(mode),
+            ),
         }
+
+    def _first_mode_image_name(self, mode: str) -> str:
+        """无整体/复合管板图时，取该连接方式目录下第一张 png（对应正式程序默认选中第一张）。"""
+        folder = STATIC / str(mode or "")
+        candidates = sorted(folder.glob("*.png"))
+        return candidates[0].name if candidates else ""
 
 
 class AxialStage(StagePage):
