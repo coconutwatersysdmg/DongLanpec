@@ -10,6 +10,7 @@ from copy import deepcopy
 
 from PyQt5.QtCore import QObject, pyqtSignal
 
+from db.legacy_save_sql import _text
 from bundle.engine import check_geometry
 from db.production import DatabaseUnavailable, SaveFailed
 from models import STAGES
@@ -107,6 +108,23 @@ class DesignSession(QObject):
         sheet = deepcopy(self.payloads["管板型式"])
         connection = deepcopy(self.payloads["管-板连接"])
         axial = deepcopy(self.payloads["轴向设计"])
+        # 管板形式：正式程序 tube_form_data 是 [(参数名, 参数值), ...] 且含
+        # "管板类型"行（值形如 "a型管板"）。平台 selector 把它单独存放，这里
+        # 还原成正式程序的行格式，供照抄的 build_sql_for_tube_form 使用。
+        sheet_rows = [[k, v] for k, v in sheet.get("parameters", {}).items()
+                      if k not in {"产品型式", "公称直径 DN", "布管限定圆 DL"}]
+        sheet_type = _text(sheet.get("管板类型", "a"))
+        if not any(row[0] == "管板类型" for row in sheet_rows):
+            sheet_rows.insert(0, ["管板类型", f"{sheet_type}型管板"])
+        # 管-板连接：正式程序 page_data 前两项就是连接方式与管板类型，
+        # 后面才是参数行。stage 的 to_payload 已按这个顺序产出 rows，
+        # 这里优先沿用；老 payload 没有 rows 时再兜底拼装。
+        conn_rows = connection.get("rows") or []
+        if not conn_rows:
+            conn_rows = [[k, v] for k, v in connection.get("parameters", {}).items()]
+            conn_rows.insert(0, ["管板类型", _text(connection.get("管板类型", ""))])
+            conn_rows.insert(0, ["管板连接方式", _text(connection.get("方式", ""))])
+
         return {
             "product_id": self.product_id,
             "project_id": self.project_id,
@@ -114,11 +132,15 @@ class DesignSession(QObject):
             "sheet_form": {
                 "parameters": {k: v for k, v in sheet.get("parameters", {}).items()
                                if k not in {"产品型式", "公称直径 DN", "管板类型", "布管限定圆 DL"}},
-                "管板类型": sheet.get("管板类型", "a"),
+                "管板类型": sheet_type,
                 "image": sheet.get("image", ""),
+                "rows": sheet_rows,
             },
             "layout": layout,
-            "tube_connection": connection,
+            "tube_connection": {
+                **connection,
+                "rows": conn_rows,
+            },
             "axial": axial,
         }
 

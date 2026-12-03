@@ -714,9 +714,22 @@ class TubeConnectionStage(StagePage):
         values = self.values()
         plate_type = PLATE_TYPE_CODES.get(values.get("管板类型", ""), self.plate_type)
         image_name = "复合管板.png" if plate_type == "1" else "整体管板.png"
+        mode = values.get("管板连接方式", "")
+        # 正式程序 build_sql_for_tube_sheet_connection 的 page_data 首两项是
+        # 连接方式与管板类型，filtered_params = page_data[2:]。这里保留完整
+        # 顺序，由 session 拼成 rows，照抄模块的跳过逻辑才能生效。
+        # 注意：正式程序 page_data 里"管板类型"存的是显示值（整体/复合管板），
+        # 不是元件库代码，所以这里用 values 里的 label。
+        type_label = values.get("管板类型", "")
+        ordered = [["管板连接方式", mode], ["管板类型", type_label]]
+        ordered.extend(
+            [k, v] for k, v in values.items()
+            if k not in {"管板连接方式", "管板类型"}
+        )
         return {
             "parameters": {k: v for k, v in values.items() if k not in {"管板连接方式", "管板类型"}},
-            "方式": values.get("管板连接方式", ""),
+            "rows": ordered,
+            "方式": mode,
             "管板类型": plate_type,
             "image": (STATIC / "tube_sheet" / image_name).as_posix(),
         }
@@ -747,6 +760,79 @@ class AxialStage(StagePage):
     def set_tube_length(self, length: float) -> None:
         self.set_value("换热管公称长度 LN", f"{length:g}")
         self.refresh_preview()
+
+    def to_payload(self) -> dict:
+        """轴向设计页写库数据，照抄正式程序 get_tube_params_data / get_component_data。
+
+        正式程序两张表：
+          - 布管换热管信息表：左侧参数表每行 -> {参数名, 参数值, 单位}
+          - 布管元件信息表：折流板等沿轴向的元件 -> {序号, 距前一个元件的距离/mm,
+            元件厚度/mm, 元件类型}
+        """
+        values = self.values()
+        tube_rows = [
+            {"参数名": name, "参数值": _text(value), "单位": self._unit_of(name)}
+            for name, value in values.items()
+        ]
+        # 折流板明细：正式程序由第二张表格给出。平台按轴向页参数推导
+        # （第一块距管板、间距、末块距管板、厚度），元件类型为折流板。
+        component_rows = self._baffle_rows(values)
+        return {
+            "parameters": values,
+            "tube_rows": tube_rows,
+            "component_rows": component_rows,
+        }
+
+    @staticmethod
+    def _text(value) -> str:
+        return "" if value is None else str(value)
+
+    def _unit_of(self, name: str) -> str:
+        for definition in self.defs:
+            if definition.name == name:
+                return getattr(definition, "unit", "") or ""
+        return ""
+
+    # 正式程序 axial_design_page.py:1552 元件+方位 -> 元件类型代码
+    BAFFLE_TYPE_CODES = {
+        "顶部缺口（U）": "U", "底部缺口（D）": "D",
+        "左侧缺口（L）": "L", "右侧缺口（R）": "R",
+        "中间缺口（T）": "T", "两侧缺口（S）": "S",
+        "圆孔（C）": "C", "方孔（F）": "F",
+        "U": "U", "D": "D", "L": "L", "R": "R", "T": "T",
+        "S": "S", "C": "C", "F": "F",
+    }
+
+    def _baffle_rows(self, values: dict) -> list[dict]:
+        """按正式程序轴向元件表口径生成折流板行。
+
+        spacing<=0 或首末距离之和超过管长时不生成（正式程序此时也没有元件行）。
+        元件类型照正式程序用代码（U/D/...）：优先取参数表里的"折流板切口方向"，
+        没有该参数时按正式程序单弓形默认 U。
+        """
+        length = _number(values.get("换热管公称长度 LN"), 0)
+        spacing = _number(values.get("折流板间距"), 0)
+        first = _number(values.get("第一块折流板距管板"), 0)
+        last = _number(values.get("末块折流板距管板"), 0)
+        thickness = _number(values.get("折流板厚度"), 12)
+        if spacing <= 0 or length <= 0 or first + last >= length:
+            return []
+        direction = str(values.get("折流板切口方向", "顶部缺口（U）") or "").strip()
+        code = self.BAFFLE_TYPE_CODES.get(direction, "U")
+        rows = []
+        count = 0
+        position = -length / 2 + first
+        limit = length / 2 - last
+        while position < limit and count < 400:
+            rows.append({
+                "序号": str(count + 1),
+                "距前一个元件的距离/mm": f"{spacing:g}" if count else f"{first:g}",
+                "元件厚度/mm": f"{thickness:g}",
+                "元件类型": code,
+            })
+            position += spacing
+            count += 1
+        return rows
 
     def draw_preview(self) -> None:
         """轴向剖面草图：两端管板、换热管、折流板与尺寸标注。"""

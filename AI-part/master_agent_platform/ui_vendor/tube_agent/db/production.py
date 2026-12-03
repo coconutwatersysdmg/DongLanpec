@@ -382,6 +382,15 @@ class ProductionRepository:
 
     # -- 供 dry_run 与真实执行共用 --
     def _build_save_plan(self, payload: dict) -> list[tuple[str, Any]]:
+        """四页写库计划：SQL 全部照抄正式程序 My_Piping.py 的 build_sql_*。
+
+        顺序与正式程序 save_data(page 0/1/2/3) 一致：管板型式 -> 布管 ->
+        管板连接 -> 轴向设计，最终在一个事务里执行（平台保持单事务，避免
+        原程序每条单独 commit 造成的半成品状态）。
+        """
+        from db import legacy_save_sql as legacy
+        from db.legacy_save_sql import _text
+
         product_id = str(payload.get("product_id") or "").strip()
         if not product_id:
             raise SaveFailed("缺少产品ID，无法写库")
@@ -389,55 +398,19 @@ class ProductionRepository:
         parameters: dict = layout.get("parameters") or {}
         plan: list[tuple[str, Any]] = []
 
-        def delete(table: str):
-            plan.append((f"DELETE FROM `{table}` WHERE `产品ID` = %s", (product_id,)))
-
-        # 1) 管板型式
+        # ---- Tab 0 管板型式：正式程序 build_sql_for_tube_form (20627) ----
         sheet_form = payload.get("sheet_form") or {}
-        if sheet_form.get("parameters"):
-            delete("产品设计活动表_管板形式表")
-            for symbol, value in sheet_form["parameters"].items():
-                plan.append(
-                    (
-                        "INSERT INTO `产品设计活动表_管板形式表` "
-                        "(产品ID, 管板形式示意图, 管板类型, 参数符号, 管板形式更改状态, 默认值) "
-                        "VALUES (%s,%s,%s,%s,%s,%s)",
-                        (
-                            product_id,
-                            sheet_form.get("image", ""),
-                            sheet_form.get("管板类型", ""),
-                            symbol,
-                            "0",
-                            "" if value is None else str(value),
-                        ),
-                    )
-                )
+        plan.extend(legacy.tube_form_sql(
+            product_id,
+            sheet_form.get("rows") or [],
+            image=sheet_form.get("image", ""),
+            plate_type=sheet_form.get("管板类型", ""),
+        ))
 
-        # 2) 管板连接
-        tube_conn = payload.get("tube_connection") or {}
-        if tube_conn.get("parameters"):
-            delete("产品设计活动表_管板连接表")
-            for name, value in tube_conn["parameters"].items():
-                plan.append(
-                    (
-                        "INSERT INTO `产品设计活动表_管板连接表` "
-                        "(产品ID, 参数名, 参数值, 管板连接示意图, 管板连接方式, 管板连接更改状态, 管板类型) "
-                        "VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                        (
-                            product_id,
-                            name,
-                            "" if value is None else str(value),
-                            tube_conn.get("image", ""),
-                            tube_conn.get("方式", ""),
-                            "1",
-                            tube_conn.get("管板类型", "0"),
-                        ),
-                    )
-                )
-
-        # 3) 布管参数表（正式程序 build_sql_for_tube：先删后插）
+        # ---- Tab 1 布管 ----
+        # 1) 布管参数表（正式程序 build_sql_for_tube：先删后插）
         if parameters:
-            delete("产品设计活动表_布管参数表")
+            plan.append(("DELETE FROM `产品设计活动表_布管参数表` WHERE `产品ID` = %s", (product_id,)))
             for name, row in parameters.items():
                 value = row.get("value") if isinstance(row, dict) else row
                 unit = row.get("unit", "") if isinstance(row, dict) else ""
@@ -449,57 +422,85 @@ class ProductionRepository:
                     )
                 )
 
-        # 4) 布管元件表（元件类型 0..10，坐标用 str(list) 保存，与正式程序一致）
+        # 2) 布管元件表 + 各类挡板详情表（正式程序 build_sql_for_component）
         components = layout.get("components")
         if components is not None:
-            delete("产品设计活动表_布管元件表")
-            for kind, coords in sorted(components.items()):
-                coords_list = list(coords or [])
-                plan.append(
-                    (
-                        "INSERT INTO `产品设计活动表_布管元件表` "
-                        "(产品ID, 坐标, 元件类型, 是否布置滑道, 元件数量) VALUES (%s,%s,%s,%s,%s)",
-                        (product_id, str(coords_list), int(kind), 1 if kind == 8 else 0, str(len(coords_list))),
-                    )
-                )
+            plan.extend(legacy.tube_components_sql(
+                product_id,
+                components=components,
+                slide_installed=bool(layout.get("slide_installed", 8 in components)),
+                screw_count=int(layout.get("screw_count", 0) or 0),
+                extra_counts=layout.get("component_counts"),
+                detail_tables=layout.get("component_details"),
+            ))
 
-        # 5) 布管输入表 / 结果表
-        if layout.get("input"):
-            delete("产品设计活动表_布管输入表")
-            for key, value in layout["input"].items():
-                plan.append(
-                    (
-                        "INSERT INTO `产品设计活动表_布管输入表` (产品ID, `key`, `value`) VALUES (%s,%s,%s)",
-                        (product_id, str(key), str(value)),
-                    )
-                )
-        if layout.get("result"):
-            delete("产品设计活动表_布管结果表")
-            for key, value in layout["result"].items():
-                plan.append(
-                    (
-                        "INSERT INTO `产品设计活动表_布管结果表` (产品ID, `key`, `value`) VALUES (%s,%s,%s)",
-                        (product_id, str(key), str(value)),
-                    )
-                )
+        # 3) 布管管口表（正式程序 build_sql_for_radial_holes：无数据也要清空）
+        plan.extend(legacy.radial_holes_sql(product_id, layout.get("radial_holes")))
 
-        # 6) 管孔数量分布（正式程序：AEU/BEU 2 管程用水平表，其余用竖直表）
+        # 4) 交叉布管表（正式程序 build_sql_for_cross_pipes）
+        plan.extend(legacy.cross_pipes_sql(product_id, layout.get("cross_pipes")))
+
+        # 5) U 型管计算结果表（正式程序 build_sql_for_u_tube_calculation_results）
+        plan.extend(legacy.u_tube_calc_sql(product_id, layout.get("u_tube_calc")))
+
+        # 6) 元件附加参数表 / 布管操作记录表同步（正式程序 cross_map 30285）
+        param_values = {
+            name: (row.get("value") if isinstance(row, dict) else row)
+            for name, row in parameters.items()
+        }
+        plan.extend(legacy.component_param_sync_sql(
+            product_id, param_values,
+            base_on_outer=_text(layout.get("base_on_outer", ""))))
+
+        # 7) 布管输入表 / 结果表（正式程序 save_layout_input / save_layout_result）
+        plan.extend(legacy.layout_io_sql(
+            product_id, layout.get("input"), layout.get("result")))
+
+        # 5) 管孔数量分布（正式程序 build_sql_for_tube_hole / _present）
         rows = layout.get("quantity_rows") or []
         if rows:
             vertical = bool(layout.get("quantity_vertical"))
             table = "产品设计活动表_布管数量表_竖直" if vertical else "产品设计活动表_布管数量表_水平"
             index_column = "至竖直中心线行号" if vertical else "至水平中心线行号"
             a_column, b_column = ("管孔数量（左）", "管孔数量（右）") if vertical else ("管孔数量（上）", "管孔数量（下）")
-            for target in {table, "产品设计活动表_布管数量表_显示"}:
-                delete(target)
+            other_table = "产品设计活动表_布管数量表_水平" if vertical else "产品设计活动表_布管数量表_竖直"
+            plan.append((f"DELETE FROM `{other_table}` WHERE `产品ID` = %s", (product_id,)))
+            plan.append((f"DELETE FROM `{table}` WHERE `产品ID` = %s", (product_id,)))
             for row in rows:
                 plan.append(
                     (
-                        f"INSERT INTO `{table}` (产品ID, `{index_column}`, `{a_column}`, `{b_column}`, R) "
-                        "VALUES (%s,%s,%s,%s,%s)",
-                        (product_id, str(row["idx"]), str(row["a"]), str(row["b"]), str(row.get("r", ""))),
+                        f"INSERT INTO `{table}` (产品ID, `{index_column}`, `{a_column}`, `{b_column}`) "
+                        "VALUES (%s,%s,%s,%s)",
+                        (product_id, str(row["idx"]), str(row["a"]), str(row["b"])),
                     )
                 )
+            # 布管数量表_显示：正式程序额外带「删除管孔位置」「R」两列
+            plan.append(("DELETE FROM `产品设计活动表_布管数量表_显示` WHERE `产品ID` = %s", (product_id,)))
+            for row in rows:
+                plan.append(
+                    (
+                        "INSERT INTO `产品设计活动表_布管数量表_显示` "
+                        "(`产品ID`, `至水平中心线行号`, `管孔数量（上）`, `管孔数量（下）`, `删除管孔位置`, `R`) "
+                        "VALUES (%s,%s,%s,%s,%s,%s)",
+                        (product_id, str(row["idx"]), str(row["a"]), str(row["b"]),
+                         str(row.get("deleted", "")), str(row.get("r", ""))),
+                    )
+                )
+
+        # ---- Tab 2 管-板连接：正式程序 build_sql_for_tube_sheet_connection ----
+        tube_conn = payload.get("tube_connection") or {}
+        plan.extend(legacy.tube_sheet_connection_sql(
+            product_id,
+            tube_conn.get("rows") or [],
+            image=tube_conn.get("image", ""),
+            connection_type=tube_conn.get("方式", ""),
+            plate_type=tube_conn.get("管板类型", ""),
+        ))
+
+        # ---- Tab 3 轴向设计 / 折流板：正式程序 actual_save_operation page 3 ----
+        axial = payload.get("axial") or {}
+        plan.extend(legacy.axial_sql(
+            product_id, axial.get("tube_rows"), axial.get("component_rows")))
         return plan
 
     def explain_save(self, payload: dict) -> list[str]:

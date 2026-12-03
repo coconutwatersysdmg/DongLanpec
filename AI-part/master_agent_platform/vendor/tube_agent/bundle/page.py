@@ -3086,6 +3086,10 @@ class TubeLayoutPage(QWidget):
                 if coord not in components[component_type]:
                     components[component_type].append(coord)
         components[7] = [(round(x, 6), round(y, 6)) for x, y in sorted(self.removed)]
+        # 吊环螺钉：正式程序把数量单独存一条类型 9、坐标空的记录；平台
+        # COMPONENT_KIND_TO_TYPE 没有它的映射，这里按数量传出去。
+        screw_count = sum(1 for c in self.components if c.get("kind") == "screw_ring")
+        slide_installed = any(c.get("kind") == "slide" for c in self.components)
         quantity_rows = []
         if self.result is not None:
             self._groupings()
@@ -3094,11 +3098,37 @@ class TubeLayoutPage(QWidget):
                 rows_a = len(first[index]) if index < len(first) else 0
                 rows_b = len(second[index]) if index < len(second) else 0
                 quantity_rows.append({"idx": index + 1, "a": rows_a, "b": rows_b, "r": ""})
+
+        # 布管结果表照抄正式程序 save_layout_result：落 parse_heat_exchanger_json
+        # 的完整结构（small_r/big_r_wai/big_r_nei/centers/dummy_tubes/tie_rods/raw），
+        # raw 展开由照抄模块处理，steady 的 summary 仅作附加键保留。
+        result_payload: dict = {}
+        if self.result is not None:
+            result_payload = {
+                "small_r": self.result.small_r,
+                "big_r_wai": self.result.big_r_wai,
+                "big_r_nei": self.result.big_r_nei,
+                "centers": [tuple(c) for c in self.result.master_centers],
+                "dummy_tubes": [],
+                "tie_rods": [(c[0], c[1]) for c in self.result.master_centers
+                             if any(comp.get("center") == (c[0], c[1])
+                                    and comp.get("kind") == "rod"
+                                    for comp in self.components)],
+                "raw": deepcopy(self.result.raw),
+            }
+            result_payload.update(
+                {k: str(v) for k, v in self.result.summary.items()})
+
+        base_row = self.parameters.get("是否以外径为基准") or ""
+        base_on_outer = base_row.get("value", "") if isinstance(base_row, dict) else base_row
         return {
             "parameters": deepcopy(self.parameters),
             "components": components,
+            "screw_count": screw_count,
+            "slide_installed": slide_installed,
+            "base_on_outer": str(base_on_outer or ""),
             "input": dict(self.result.input_json) if self.result else {},
-            "result": {k: str(v) for k, v in (self.result.summary if self.result else {}).items()},
+            "result": result_payload,
             "quantity_rows": quantity_rows,
             "quantity_vertical": not (self.product_type in {"AEU", "BEU", "AKU", "BKU"}
                                       and str(self.parameters["管程程数"]["value"]) == "2"),
