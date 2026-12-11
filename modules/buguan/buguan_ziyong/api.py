@@ -59,6 +59,7 @@ def _get_tb_instance():
 
 
 # ✅ 核心封装函数：输入为 JSON 字符串，输出为 JSON 字符串
+# TODO run_layout_tube_calculate — C#布管接口
 def run_layout_tube_calculate(input_json_str: str) -> str:
     try:
         tb = _get_tb_instance()

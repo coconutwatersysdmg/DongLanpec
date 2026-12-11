@@ -38,6 +38,7 @@ def _get_clickable_rect_item():
     return ClickableRectItem
 
 
+# TODO draw_center_dangguan_at_position — 中间挡管绘制
 def draw_center_dangguan_at_position(coord, editor=None, skip_check=False):
     """
     在指定位置绘制中间挡管（独立函数）
@@ -362,6 +363,7 @@ def calculate_line_intersection_with_horizontal_line(x1, y1, x2, y2, y_target):
         return None
 
 
+# TODO build_center_dangguan — 中间挡管构建
 def build_center_dangguan(selected_centers, skip_dialog=False):
     """
     构建中间挡管，支持选中功能（修复对称模式下多选删除问题）

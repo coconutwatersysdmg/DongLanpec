@@ -402,6 +402,7 @@ class TubeDistributionCore:
 
         return data
 
+    # TODO calculate_params — 参数计算编排
     def calculate_params(self, list_param_data: List[TubeDistributeParamData]) -> Tuple[
         bool, Optional[LayoutTubeParam]]:
         list_param_data.append(self.TubeDistributeParamData(

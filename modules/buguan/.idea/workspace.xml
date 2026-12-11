@@ -2,12 +2,32 @@
 <project version="4">
   <component name="ChangeListManager">
     <list default="true" id="357ee038-b424-4db3-a1fd-be9e8b5f30dc" name="Changes" comment="">
-      <change beforePath="$PROJECT_DIR$/../../AAA/AAA_AAA/001_AEStest/PD2026082511191801.json" beforeDir="false" afterPath="$PROJECT_DIR$/../../AAA/AAA_AAA/001_AEStest/PD2026082511191801.json" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../../AAA/AAA_AAA/001_AEStest/PD2026082511191801.tube-state.json" beforeDir="false" afterPath="$PROJECT_DIR$/../../AAA/AAA_AAA/001_AEStest/PD2026082511191801.tube-state.json" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/../../debug_log.txt" beforeDir="false" afterPath="$PROJECT_DIR$/../../debug_log.txt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../../jisuan_output_new.json" beforeDir="false" afterPath="$PROJECT_DIR$/../../jisuan_output_new.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/TubeDistributionCore.py" beforeDir="false" afterPath="$PROJECT_DIR$/TubeDistributionCore.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_shuliang.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_shuliang.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong.rar" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong.rar" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/My_Piping.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/My_Piping.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/api.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/api.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/axial_design_page.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/axial_design_page.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/buguan_ziyong/buguan_info.json" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/buguan_info.json" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../../shuru_jisuan.json" beforeDir="false" afterPath="$PROJECT_DIR$/../../shuru_jisuan.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/component/center_dangban.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/component/center_dangban.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/component/center_dangguan.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/component/center_dangguan.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/component/converted_lagan.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/component/converted_lagan.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/component/free_lagan.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/component/free_lagan.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/component/impingement_plate.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/component/impingement_plate.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/component/lagan.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/component/lagan.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/component/screw_ring.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/component/screw_ring.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/component/side_dangban.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/component/side_dangban.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/component/slipway.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/component/slipway.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/piping_calculations.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/piping_calculations.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/sheet_form_page.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/sheet_form_page.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/tube_pass/adapter.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/tube_pass/adapter.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/tube_pass/core_calculation.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/tube_pass/core_calculation.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/tube_sheet_ad_sync.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/tube_sheet_ad_sync.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/tube_sheet_connection.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/tube_sheet_connection.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/buguan_ziyong/variable.py" beforeDir="false" afterPath="$PROJECT_DIR$/buguan_ziyong/variable.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/main.py" beforeDir="false" afterPath="$PROJECT_DIR$/main.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />

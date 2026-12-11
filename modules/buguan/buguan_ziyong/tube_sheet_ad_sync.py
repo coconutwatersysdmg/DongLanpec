@@ -64,6 +64,7 @@ def get_previous_calculated_ad(connection, product_id):
     return row.get("计算值")
 
 
+# TODO sync_tube_sheet_ad — 管板AD同步
 def sync_tube_sheet_ad(
     connection,
     product_id,

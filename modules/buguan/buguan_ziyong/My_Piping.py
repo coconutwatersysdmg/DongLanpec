@@ -3402,6 +3402,7 @@ class TubeLayoutEditor(QMainWindow):
                 except Exception:
                     pass
 
+    # TODO setup_ui — 界面总装
     def setup_ui(self):
         # 主窗口样式
         self.setStyleSheet(
@@ -3469,6 +3470,7 @@ class TubeLayoutEditor(QMainWindow):
         if h > 1:
             spacer.setFixedHeight(h)
 
+    # TODO create_header — 四个页签注册
     def create_header(self):
         """创建选项卡标题"""
         self.header = QTabWidget()
@@ -3482,6 +3484,7 @@ class TubeLayoutEditor(QMainWindow):
         self.header.currentChanged.connect(self.switch_page)
         self.main_layout.addWidget(self.header)
 
+    # TODO create_body — 页面对象创建
     def create_body(self):
         """创建主体内容"""
         self.stacked_widget = QStackedWidget()
@@ -3509,6 +3512,7 @@ class TubeLayoutEditor(QMainWindow):
         self.main_layout.addWidget(self.stacked_widget)
 
     # 布管页面
+    # TODO create_tube_layout_page — 布管页布局
     def create_tube_layout_page(self):
         from PyQt5.QtCore import Qt, QSize, QTimer
         from PyQt5.QtGui import QIcon, QColor, QPen, QFont
@@ -4558,6 +4562,7 @@ class TubeLayoutEditor(QMainWindow):
                 except Exception as close_e:
                     print(f"关闭交叉布管查询连接时出错：{str(close_e)}")
 
+    # TODO load_initial_data — 初始数据加载
     def load_initial_data(self):
         # 打开管束即初始化：仅当通用数据表为「是」且布管参数表为「否」时在末尾允许 user_update_Di（见标志）
         self.need_initial_user_update_di_for_outer_base = False
@@ -6100,7 +6105,7 @@ class TubeLayoutEditor(QMainWindow):
                                     #     if update_di:
                                     #         processed_params[i]['参数值'] = update_di
                                     #     dl_exists = True
-                                    # TODO 这里我忘了为啥要写，但是好像挺重要的
+                                    # TODO load_initial_data — 这里我忘了为啥要写，但是好像挺重要的
                                     # if param['参数名'] == "分程隔板两侧相邻管中心距（竖直）":
                                     #     if self.heat_exchanger in ["AEU", "BEU"]:
                                     #         processed_params[i]['参数值'] = "100"
@@ -6156,7 +6161,7 @@ class TubeLayoutEditor(QMainWindow):
                         component_conn.close()
                     except Exception as e:
                         print(f"关闭组件数据库连接时出错: {str(e)}")
-        # TODO 加载页面的初始化
+        # TODO load_initial_data — 加载页面的初始化
         # 在初始化期间关闭监听开关，避免触发不必要的信号处理
 
         with SignalBlocker(self.param_table):
@@ -19667,6 +19672,7 @@ class TubeLayoutEditor(QMainWindow):
         return True
 
     # 10/29 修改，布管界面保存时需要先判断，满足条件才保存
+    # TODO save_data — 保存总入口
     def save_data(self):
         current_page_index = self.header.currentIndex()
 
@@ -20833,6 +20839,7 @@ class TubeLayoutEditor(QMainWindow):
             self.delete_huanreguan(reappeared_centers, for_slipway=True)
         return True
 
+    # TODO save_current_centers_to_product_json — 管心坐标写JSON
     def save_current_centers_to_product_json(self):
         """
         将当前 self.current_centers 保存到 `{目标目录}/{productID}.json`。
@@ -21752,6 +21759,7 @@ class TubeLayoutEditor(QMainWindow):
         except Exception:
             pass
 
+    # TODO 页签切换
     def switch_page(self, index):
         # TODO 切换页面
         self.stacked_widget.setCurrentIndex(index)
@@ -36228,6 +36236,7 @@ class TubeLayoutEditor(QMainWindow):
         return None
 
     # 添加换热管
+    # TODO 换热管按钮
     def on_huanreguan_click(self):
         """
         换热管点击事件入口函数：仅处理对称逻辑，然后调用实际构建函数

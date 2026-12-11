@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 320" width="1000" height="320" font-family="Microsoft YaHei, SimHei, sans-serif">
+  <rect x="0" y="0" width="1000" height="320" fill="#ffffff"/>
+  <text x="500" y="34" text-anchor="middle" font-size="22" font-weight="bold" fill="#1a3b5c">保存链路与参数同步</text>
+  <text x="500" y="58" text-anchor="middle" font-size="13" fill="#7a8a9a">点「保存」之后，数据怎么回到数据库</text>
+
+  <g>
+    <rect x="60" y="95" width="190" height="60" rx="8" fill="#eaf2fb" stroke="#3b82c4" stroke-width="2"/>
+    <text x="155" y="120" text-anchor="middle" font-size="15" font-weight="bold" fill="#1a3b5c">点保存</text>
+    <text x="155" y="141" text-anchor="middle" font-size="11" fill="#4a6a8a">save_data</text>
+  </g>
+  <g>
+    <rect x="290" y="95" width="190" height="60" rx="8" fill="#eaf2fb" stroke="#3b82c4" stroke-width="2"/>
+    <text x="385" y="120" text-anchor="middle" font-size="15" font-weight="bold" fill="#1a3b5c">判断当前页</text>
+    <text x="385" y="141" text-anchor="middle" font-size="11" fill="#4a6a8a">决定保存哪几页</text>
+  </g>
+  <g>
+    <rect x="520" y="95" width="190" height="60" rx="8" fill="#fff2e6" stroke="#e08b3c" stroke-width="2"/>
+    <text x="615" y="120" text-anchor="middle" font-size="15" font-weight="bold" fill="#7a4a1c">坐标写 JSON</text>
+    <text x="615" y="141" text-anchor="middle" font-size="11" fill="#a06a35">save_current_centers...</text>
+  </g>
+  <g>
+    <rect x="750" y="95" width="190" height="60" rx="8" fill="#e8f6f2" stroke="#2e9e85" stroke-width="2"/>
+    <text x="845" y="120" text-anchor="middle" font-size="15" font-weight="bold" fill="#1c5c50">落库 + 出量</text>
+    <text x="845" y="141" text-anchor="middle" font-size="11" fill="#3e7a6c">buguan_shuliang.py</text>
+  </g>
+  <g stroke="#8fa8bd" stroke-width="2" fill="none">
+    <line x1="250" y1="125" x2="286" y2="125"><polygon points="286,125 279,121 279,129" fill="#8fa8bd" stroke="none"/></line>
+    <line x1="480" y1="125" x2="516" y2="125"><polygon points="516,125 509,121 509,129" fill="#8fa8bd" stroke="none"/></line>
+    <line x1="710" y1="125" x2="746" y2="125"><polygon points="746,125 739,121 739,129" fill="#8fa8bd" stroke="none"/></line>
+  </g>
+
+  <rect x="60" y="195" width="880" height="95" rx="8" fill="#f5f8fb" stroke="#dce6ef" stroke-width="1"/>
+  <text x="78" y="222" font-size="13" fill="#3a4a5a">两个容易被问到的细节：</text>
+  <text x="78" y="247" font-size="13" fill="#3a4a5a">1. 四个页签的数据全靠 variable.py 的 sync_from_editor 保持同步，各页看到同一份参数</text>
+  <text x="78" y="272" font-size="13" fill="#3a4a5a">2. 布管算出的 AD 与手填值有差异时，tube_sheet_ad_sync.py 按 ±5% 规则决定覆盖还是询问</text>
+</svg>

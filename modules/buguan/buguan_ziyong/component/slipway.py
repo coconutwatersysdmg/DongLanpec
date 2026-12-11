@@ -652,8 +652,9 @@ def edit_slide(self, slide_item):
     cancel_btn.clicked.connect(dialog.reject)
     dialog.exec_()
 
-# TODO 这个删除圆心连线的方法一直不正确，没有删除成功
+# TODO on_green_slide_click — 这个删除圆心连线的方法一直不正确，没有删除成功
 
+# TODO on_green_slide_click — 滑道按钮
 def on_green_slide_click(self):
     """处理滑道点击事件，弹出参数输入对话框"""
     # 创建对话框
@@ -1061,6 +1062,7 @@ def delete_selected_slides(self):
         self.graphics_view.setCursor(Qt.ArrowCursor)
         # QMessageBox.information(self, "提示", "所有滑道已删除")
 
+# TODO build_huadao — 滑道绘制
 def build_huadao(self, location, height, thickness, angle, cut_length, cut_height):
     self.operation_order += 1
 

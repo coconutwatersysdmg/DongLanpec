@@ -505,6 +505,7 @@ class SheetFormPage(QWidget):
         if self.sheet_form_param_layout is None:
             self._init_fallback_param_layout()
 
+    # TODO showEvent — 管板型式页加载
     def showEvent(self, event):
         """页面显示时恢复型式/节点；同一会话内切 tab 保留用户当前选中，不重复读库。"""
         super().showEvent(event)
@@ -887,6 +888,7 @@ class SheetFormPage(QWidget):
         self.sheet_form_param_layout = QVBoxLayout(self.sheet_form_param_frame)
         self.sheet_form_param_layout.addWidget(QLabel("参数区域初始化失败"))
 
+    # TODO setup_ui — 管板型式页布局
     def setup_ui(self):
         """创建管板形式页面UI"""
         try:

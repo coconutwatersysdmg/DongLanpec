@@ -89,6 +89,7 @@ def check_center_block_intersection(self, new_start, new_end):
 # 中间挡板
 
 
+# TODO on_center_dangban_click — 中间挡板按钮
 def on_center_dangban_click(self):
     """中间挡板（仅允许在分程隔板两侧的换热管之间绘制）"""
     from PyQt5.QtWidgets import (
@@ -988,6 +989,7 @@ def on_center_dangban_click(self):
     dialog.exec_()
 
 
+# TODO build_center_dangban — 中间挡板构建
 def build_center_dangban(
         self,
         selected_centers,

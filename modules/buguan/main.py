@@ -22,6 +22,7 @@ def on_product_id_changed(new_id):
     PRODUCT_ID = new_id
 USER_ID = '1'
 product_manager.product_id_changed.connect(on_product_id_changed)
+# TODO run_tube_design_gui — 管束模块入口
 def run_tube_design_gui():
     global_centers = []  # 全局变量存储小圆坐标
 

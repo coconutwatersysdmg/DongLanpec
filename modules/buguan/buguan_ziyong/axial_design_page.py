@@ -381,6 +381,7 @@ class AxialDesignPage(QWidget):
         self._baffle_items_by_row = []
         self._setup_ui()
 
+    # TODO _setup_ui — 轴向页布局
     def _setup_ui(self):
         # 外层采用垂直布局：上方是主要内容，下方是提示栏
         root_layout = QVBoxLayout(self)
@@ -825,6 +826,7 @@ class AxialDesignPage(QWidget):
         # LN 变化也会影响几何布局，需要重绘
         self._redraw_scene()
 
+    # TODO initial_draw_layout — 轴向图重绘
     def initial_draw_layout(self):
         """根据当前参数绘制轴向布局。
 

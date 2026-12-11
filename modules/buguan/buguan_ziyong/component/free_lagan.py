@@ -185,6 +185,7 @@ def compute_free_lagan_row_targets(editor, ref_x, ref_y, is_symmetry):
     return free_lagan_dedupe_coords(targets)
 
 
+# TODO compute_free_lagan_targets — 自由拉杆位置计算
 def compute_free_lagan_targets(editor, arrange_mode, ref_x, ref_y, is_symmetry):
     mode = str(arrange_mode or "row").lower()
     if mode == "col":
@@ -453,6 +454,7 @@ def execute_free_lagan_batch(
     return True
 
 
+# TODO build_free_form_lagan — 自由拉杆绘制
 def build_free_form_lagan(
     editor=None,
     selected_centers=None,

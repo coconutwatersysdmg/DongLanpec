@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 300" width="1160" height="300" font-family="Microsoft YaHei, SimHei, sans-serif">
+  <rect x="0" y="0" width="1160" height="300" fill="#ffffff"/>
+  <text x="580" y="34" text-anchor="middle" font-size="22" font-weight="bold" fill="#1a3b5c">界面结构：顶部四个页签</text>
+  <text x="580" y="58" text-anchor="middle" font-size="13" fill="#7a8a9a">顶部切页，下方是「左参数表 + 右画布」，底部一个保存按钮</text>
+
+  <g>
+    <rect x="40" y="88" width="255" height="150" rx="10" fill="#f2f6fb" stroke="#9db6cf" stroke-width="2"/>
+    <rect x="40" y="88" width="255" height="34" rx="10" fill="#3b82c4"/>
+    <text x="167" y="110" text-anchor="middle" font-size="15" font-weight="bold" fill="#ffffff">页签 0　管板型式</text>
+    <text x="60" y="148" font-size="13" fill="#3a4a5a">左侧：选型式</text>
+    <text x="60" y="172" font-size="13" fill="#3a4a5a">右侧：示意图 + 参数</text>
+    <text x="60" y="205" font-size="11" fill="#8a97a5">sheet_form_page.py</text>
+    <text x="60" y="225" font-size="11" fill="#8a97a5">showEvent / setup_ui</text>
+  </g>
+  <g>
+    <rect x="315" y="88" width="255" height="150" rx="10" fill="#fff7ef" stroke="#e0a367" stroke-width="3"/>
+    <rect x="315" y="88" width="255" height="34" rx="10" fill="#e08b3c"/>
+    <text x="442" y="110" text-anchor="middle" font-size="15" font-weight="bold" fill="#ffffff">页签 1　布管（默认）</text>
+    <text x="335" y="148" font-size="13" fill="#3a4a5a">左：参数表　中：工具栏</text>
+    <text x="335" y="172" font-size="13" fill="#3a4a5a">右：管心画布</text>
+    <text x="335" y="205" font-size="11" fill="#8a97a5">My_Piping.py</text>
+    <text x="335" y="225" font-size="11" fill="#8a97a5">create_tube_layout_page</text>
+  </g>
+  <g>
+    <rect x="590" y="88" width="255" height="150" rx="10" fill="#f2f6fb" stroke="#9db6cf" stroke-width="2"/>
+    <rect x="590" y="88" width="255" height="34" rx="10" fill="#3b82c4"/>
+    <text x="717" y="110" text-anchor="middle" font-size="15" font-weight="bold" fill="#ffffff">页签 2　管-板连接</text>
+    <text x="610" y="148" font-size="13" fill="#3a4a5a">选连接形式</text>
+    <text x="610" y="172" font-size="13" fill="#3a4a5a">示意图 + 参数表</text>
+    <text x="610" y="205" font-size="11" fill="#8a97a5">tube_sheet_connection.py</text>
+    <text x="610" y="225" font-size="11" fill="#8a97a5">showEvent / setup_ui</text>
+  </g>
+  <g>
+    <rect x="865" y="88" width="255" height="150" rx="10" fill="#f2f6fb" stroke="#9db6cf" stroke-width="2"/>
+    <rect x="865" y="88" width="255" height="34" rx="10" fill="#3b82c4"/>
+    <text x="992" y="110" text-anchor="middle" font-size="15" font-weight="bold" fill="#ffffff">页签 3　轴向设计</text>
+    <text x="885" y="148" font-size="13" fill="#3a4a5a">上：元件表（增删改）</text>
+    <text x="885" y="172" font-size="13" fill="#3a4a5a">下：轴向剖面图</text>
+    <text x="885" y="205" font-size="11" fill="#8a97a5">axial_design_page.py</text>
+    <text x="885" y="225" font-size="11" fill="#8a97a5">_setup_ui / initial_draw_layout</text>
+  </g>
+
+  <rect x="40" y="257" width="1080" height="30" rx="6" fill="#f5f8fb" stroke="#dce6ef" stroke-width="1"/>
+  <text x="58" y="278" font-size="13" fill="#4a6a8a">页签切换走 switch_page(index)：切页时会自动刷新对应页的数据，比如切到轴向页会重画整张图</text>
+</svg>

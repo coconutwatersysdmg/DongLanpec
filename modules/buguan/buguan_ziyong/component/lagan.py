@@ -9,6 +9,7 @@ from PyQt5.QtGui import QPen, QBrush, QColor
 from PyQt5.QtWidgets import QGraphicsEllipseItem
 
 
+# TODO draw_lagan_at_position — 拉杆绘制
 def draw_lagan_at_position(coord, editor=None, diameter=None, exact_position_only=False):
     """
     在指定位置绘制拉杆（可选中可删除）

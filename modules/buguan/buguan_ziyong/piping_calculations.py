@@ -6,6 +6,7 @@ from ast import literal_eval
 import pymysql
 
 
+# TODO call_piping_interface — 内直径计算接口
 def call_piping_interface(interface, input_json, product_id):
     """按当前产品生成并锁住 PreDefined.json，作为内直径计算的第二个参数。"""
     from modules.yudingyi.product_config import product_predefined_json

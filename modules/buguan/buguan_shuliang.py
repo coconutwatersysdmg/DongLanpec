@@ -130,6 +130,7 @@ def insert_tube_row_counts_to_db(sorted_centers: List[List[Tuple[float, float]]]
 
 
 # ✅ 主流程
+# TODO process_and_save_to_quantity_table — 管数统计与数量表
 def process_and_save_to_quantity_table(json_path: str, product_id: str = "PD20250611006"):
     with open(json_path, 'r', encoding='utf-8') as f:
         json_str = f.read()

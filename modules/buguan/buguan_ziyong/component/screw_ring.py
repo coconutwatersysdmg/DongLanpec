@@ -764,6 +764,7 @@ def edit_screw_ring_params_dialog(self, screw_ring_id=None):
     dlg.exec_()
 
 
+# TODO on_screw_ring_click — 吊环螺钉按钮
 def on_screw_ring_click(self):
     """创建吊环螺钉参数设置弹窗，从参数表获取初始值并关联更新"""
     if not _enable_screw_ring():
@@ -829,12 +830,14 @@ def on_screw_ring_click(self):
                     if value_text:
                         params[param_name]["default"] = value_text
 
-    # 参数表常存 0（未布置时），不能当作弹窗初值，否则一打开就校验失败
+    # 参数表常存 0（未布置时），不能当作弹窗初值，否则一打开就校验失败。
+    # 旧的写死 50mm 会让螺钉落到管板正中心，这里先标记为待重算，
+    # 待下方 get_screw_distance_range 可用后（弹窗构造阶段）统一钳到合法区间。
     try:
         if float(params["吊环螺钉孔中心距"]["default"]) <= 0:
-            params["吊环螺钉孔中心距"]["default"] = 50.0
+            params["吊环螺钉孔中心距"]["default"] = 0.0
     except (TypeError, ValueError):
-        params["吊环螺钉孔中心距"]["default"] = 50.0
+        params["吊环螺钉孔中心距"]["default"] = 0.0
     try:
         if int(params["吊环螺钉数量"]["default"]) <= 0:
             params["吊环螺钉数量"]["default"] = 4
@@ -1223,6 +1226,53 @@ def on_screw_ring_click(self):
             pass
         return None
 
+    # 按参数名从参数表读取数值（如 布管限定圆 DL、公称直径 DN）
+    def get_param_value_by_name(param_name):
+        try:
+            row_count = self.param_table.rowCount()
+            for row in range(row_count):
+                name_item = self.param_table.item(row, 1)
+                if name_item and name_item.text().strip() == param_name:
+                    cell_widget = self.param_table.cellWidget(row, 2)
+                    if isinstance(cell_widget, QComboBox):
+                        value_text = cell_widget.currentText()
+                    else:
+                        value_item = self.param_table.item(row, 2)
+                        value_text = value_item.text() if value_item else ""
+                    return float(str(value_text).strip())
+        except (TypeError, ValueError):
+            return None
+        return None
+
+    # 计算孔中心距合法范围：锚定布管限定圆 DL 外侧、管板外缘（公称直径 DN）内侧
+    def get_screw_distance_range():
+        """返回 (min_d, max_d)：螺钉圆完整落在布管限定圆之外的无管环带内。
+        下限 = DL/2 + 螺钉半径；上限 = DN/2 - 螺钉半径（DN 缺失时回退 Dit）。
+        DL 读不到时返回 (None, None)，调用方维持原口径。"""
+        screw_diameter = parse_screw_spec(
+            self.spec_input.currentText().strip()
+        )
+        if screw_diameter is None:
+            screw_diameter = 20.0
+        half_screw = screw_diameter / 2.0
+
+        dl_value = get_param_value_by_name("布管限定圆 DL")
+        if dl_value is None or dl_value <= 0:
+            return None, None
+
+        min_d = dl_value / 2.0 + half_screw
+        dn_value = get_param_value_by_name("公称直径 DN")
+        dit_value = get_dit_value()
+        outer = dn_value if (dn_value and dn_value > 0) else dit_value
+        if outer and outer > 0:
+            max_d = outer / 2.0 - half_screw
+            # 环带过窄时至少留出一个螺钉直径的余量，避免区间为空
+            if max_d <= min_d:
+                max_d = min_d + screw_diameter
+        else:
+            max_d = None
+        return min_d, max_d
+
     # 解析吊环螺钉规格，提取直径数值
     def parse_screw_spec(spec_text):
         """从规格文本（如M20、M72×6）中提取直径数值"""
@@ -1232,17 +1282,23 @@ def on_screw_ring_click(self):
             return float(match.group(1))
         return None
 
-    # 按当前规格/Dit 给出合法中心距建议值（落在 [min, max) 内）
+    # 按布管限定圆/管板外缘给出合法中心距建议值（落在 [min, max) 内）
     def recommended_center_distance(preferred=None):
-        spec_text = self.spec_input.currentText().strip()
-        screw_diameter = parse_screw_spec(spec_text) or 20.0
-        min_d = float(screw_diameter)
-        dit_value = get_dit_value()
-        max_d = None
-        if dit_value is not None and dit_value > 0:
-            max_d = dit_value / 2.0 - screw_diameter / 2.0
+        min_d, max_d = get_screw_distance_range()
+        if min_d is None:
+            # 旧口径兜底：DL 未配置时退回螺钉直径~Dit/2
+            spec_text = self.spec_input.currentText().strip()
+            screw_diameter = parse_screw_spec(spec_text) or 20.0
+            min_d = float(screw_diameter)
+            dit_value = get_dit_value()
+            max_d = None
+            if dit_value is not None and dit_value > 0:
+                max_d = dit_value / 2.0 - screw_diameter / 2.0
 
+        # 默认取 布管限定圆外侧 与 管板外缘 的中间值
         candidates = []
+        mid = (min_d + max_d) * 0.5 if max_d is not None else min_d
+        candidates.append(mid)
         if preferred is not None:
             try:
                 candidates.append(float(preferred))
@@ -1252,13 +1308,10 @@ def on_screw_ring_click(self):
             candidates.append(float(params["吊环螺钉孔中心距"]["default"]))
         except (TypeError, ValueError):
             pass
-        candidates.append(50.0)
 
         for cand in candidates:
             if cand >= min_d and (max_d is None or cand < max_d):
                 return cand
-        if max_d is not None and max_d > min_d:
-            return round((min_d + max_d) * 0.5, 1)
         return min_d
 
     # 打开弹窗时若初值仍不合法（如参数表曾写入超大值），钳到合法区间
@@ -1273,26 +1326,20 @@ def on_screw_ring_click(self):
 
     # 更新最大中心距提示（黑字）
     def update_max_distance_hint():
-        """根据 Dit 和当前规格，在对话框中用黑字提示最大允许中心距"""
+        """根据布管限定圆 DL 和管板外缘 DN，在对话框中用黑字提示合法中心距范围"""
         try:
-            dit_value = get_dit_value()
-            if dit_value is None or dit_value <= 0:
+            min_distance, max_distance = get_screw_distance_range()
+            if min_distance is None:
                 warning_label.setStyleSheet("color: black;")
                 warning_label.setText("")
                 return
 
-            spec_text = self.spec_input.currentText().strip()
-            screw_diameter = parse_screw_spec(spec_text)
-            if screw_diameter is None:
-                warning_label.setStyleSheet("color: black;")
-                warning_label.setText("")
-                return
-
-            max_distance = dit_value / 2.0 - screw_diameter / 2.0
-            min_distance = float(screw_diameter)
             warning_label.setStyleSheet("color: black;")
             warning_label.setText(
-                f"吊环螺钉中心距范围：{min_distance:.2f} ~ {max_distance:.2f} mm（不含上限）"
+                f"吊环螺钉中心距范围：{min_distance:.2f} ~ {max_distance:.2f} mm"
+                f"（布管限定圆外侧，不含上限）"
+                if max_distance is not None
+                else f"吊环螺钉中心距 ≥ {min_distance:.2f} mm（布管限定圆外侧）"
             )
         except Exception:
             warning_label.setStyleSheet("color: black;")
@@ -1315,20 +1362,17 @@ def on_screw_ring_click(self):
         except ValueError:
             return False, "吊环螺钉孔中心距必须为数字，请修改！"
 
-        spec_text = self.spec_input.currentText().strip()
-        screw_diameter = parse_screw_spec(spec_text)
-        if screw_diameter is None:
+        min_distance, max_distance = get_screw_distance_range()
+        if min_distance is None:
             return True, ""
 
-        if center_distance < screw_diameter:
-            return False, f"吊环螺钉中心距最小为{screw_diameter:.2f} mm，请修改！"
+        if center_distance < min_distance:
+            return False, (
+                f"吊环螺钉中心距最小为{min_distance:.2f} mm"
+                f"（须在布管限定圆外侧），请修改！"
+            )
 
-        dit_value = get_dit_value()
-        if dit_value is None or dit_value <= 0:
-            return True, ""
-
-        max_distance = dit_value / 2.0 - screw_diameter / 2.0
-        if center_distance >= max_distance:
+        if max_distance is not None and center_distance >= max_distance:
             return False, f"吊环螺钉中心距最大为{max_distance:.2f} mm，请修改！"
 
         return True, ""
@@ -1502,6 +1546,7 @@ def on_screw_ring_click(self):
     dialog.exec_()
 
 
+# TODO build_screw_ring — 吊环螺钉绘制
 def build_screw_ring(self, angle_deg, distance, diameter):
     """
     在中间图形界面绘制吊环螺钉示意：

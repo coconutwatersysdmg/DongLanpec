@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="docx-page-size" content="A4">
+<title>管束模块讲解发言稿（约 60 分钟）</title>
+<style>
+:root {
+  --ff-body: "SimSun", "宋体", serif;
+  --ff-head: "SimHei", "黑体", sans-serif;
+  --ff-code: "Consolas", "Courier New", monospace;
+  --fs-body: 12pt;
+  --fs-h1: 18pt;
+  --fs-h2: 14pt;
+  --fs-h3: 12pt;
+  --fs-quote: 11pt;
+  --color-text: #000000;
+  --color-head: #000000;
+  --color-quote: #444444;
+  --color-primary: #000000;
+}
+@page {
+  size: A4;
+  margin: 2.5cm 2.5cm 2.2cm 2.5cm;
+  @bottom-center { content: "第 " counter(page) " 页 / 共 " counter(pages) " 页"; }
+}
+body { font-family: var(--ff-body); font-size: var(--fs-body); line-height: 1.7; color: var(--color-text); }
+h1 { font-family: var(--ff-head); font-size: var(--fs-h1); font-weight: bold; text-align: center; color: var(--color-head); margin-bottom: 1.2em; }
+h2 { font-family: var(--ff-head); font-size: var(--fs-h2); font-weight: bold; color: var(--color-head); margin-top: 1.2em; margin-bottom: 0.5em; page-break-after: avoid; }
+h3 { font-family: var(--ff-head); font-size: var(--fs-h3); font-weight: bold; color: var(--color-head); margin-top: 0.9em; margin-bottom: 0.3em; page-break-after: avoid; }
+p { font-family: var(--ff-body); font-size: var(--fs-body); text-indent: 2em; margin: 0.3em 0; line-height: 1.7; }
+blockquote { font-family: var(--ff-body); font-size: var(--fs-quote); color: var(--color-quote); text-indent: 2em; margin: 0.4em 0; }
+code { font-family: var(--ff-code); }
+strong { font-weight: bold; }
+</style>
+</head>
+<body>
+<section role="body">
+<h1>管束模块讲解发言稿（约 60 分钟）</h1>
+
+<blockquote>讲解线路：整体流程（图1）→ 技术栈 → 按 TODO 逐个讲函数怎么搭 → 数据存在哪些表、每个字段什么意思。<br>全程只用图1这一张图，其余图不用。讲稿里出现的 <code>函数名</code>，到 IDE 里全局搜一下就能定位。<br>语气：面对甲方的技术讲解，自然、稳重，不念稿腔。</blockquote>
+<h2>一、整体流程：一张图讲清管束模块做什么（10 分钟）</h2>
+<blockquote>【打开图1：管束模块整体流程图】</blockquote>
+<p>"各位好，我先整体过一下我负责的管束模块，大家对着图1看。这个模块做的事一句话就能说清：给定一台换热器，把换热管在管板上的排布位置算出来、画成图，最后给出管材数量。整个模块的数据链就是图上这条线，从产品 ID 到数量表，一共六步。第一步，产品管理产出产品 ID——这一步是产品管理那边做的，不算我这儿，我从拿到 ID 开始接手；第二步参数下传，按 ID 把数据库里的参数导成 JSON，对应 <code>sql.py</code>；第三步界面加载，读参数，也读上次存的历史管心坐标，对应 <code>load_initial_data</code>；第四步布管计算，算出每根管的圆心坐标，对应 <code>compute_centers</code>，这是核心；第五步画布绘制，把换热管、拉杆、挡板这些画上去，集中在 <code>component</code> 目录；第六步保存出量，坐标回写数据库，同时生成数量表，对应 <code>save_data</code>。所以这条线里，第一步是产品管理，后五步是我负责的，全靠一个产品 ID 串起来。大家记住这条主线，后面看代码就是往这条线上填细节。"</p>
+<blockquote>【图1讲完，切到技术栈。图1这一页可以留着，后面讲代码时可以回来看】</blockquote>
+<h2>二、技术栈：这套系统用什么做的（5 分钟）</h2>
+<p>"在进入代码之前，我先用几分钟过一下技术底子，这样后面看具体代码时大家心里有个框架。</p>
+<p>这套系统是一台桌面端工程软件，主体用 Python 开发，界面框架是 PyQt5——我们看到的窗口、表格、画布、四个页签，都是它做的。但是核心的工程计算不是 Python 算的，项目里有一批成熟的 C# 动态库，比如布管计算、强度计算。Python 通过 pythonnet 这座桥去调用它们，两边用 JSON 交换数据。这是工程软件里很常见的混合架构——成熟的算法库用 C#/C++ 积累下来，Python 负责把流程串起来。</p>
+<p>数据方面分两块：本地用 SQLite 存产品参数，服务端用 MySQL。管束这边主要读写的是 MySQL 里一个叫'产品设计活动库'的库，最后讲数据表的时候我会展开。产品定义会落成 JSON 文件，管束这边监听文件变化，一旦 C# 那边更新了就自动同步回来，这个监听用的是 watchdog。</p>
+<p>对外还要跟 AutoCAD、SolidEdge 这些工程软件打通，靠的是 COM 接口。最后的数量表、计算书，通过 openpyxl、python-docx、reportlab 导出成 Excel 和 Word。打包交付用的是 PyInstaller。</p>
+<p>我负责的管束模块就是这套架构里的一个环节：界面用 PyQt5，布管计算一部分走本地 Python 算法、一部分调 C# 的布管动态库，结果再写回 MySQL 和数量表。"</p>
+<h2>三、进入代码：按 TODO 讲每个函数是怎么搭的（35 分钟）</h2>
+<blockquote>【打开 IDE 的 TODO 面板】<br>说明：代码里按功能点做了 TODO 标记，讲稿按功能分组，不按面板的字母序。每条给出 <code>函数名</code>，搜到后看函数体，讲的是<strong>这个函数内部分几步、怎么搭</strong>，不是调用关系。</blockquote>
+<p>"接下来进入代码。我在代码里按功能点做了 TODO 标记，一共六十多条。我不按面板顺序一条条念——那样逻辑是乱的——我按功能分几组讲，每组挑代表性的函数，讲讲这个函数内部是怎么搭起来的。讲到的函数我会报出名字，大家搜一下就能定位。"</p>
+<h3>第一组：界面是怎么搭出来的</h3>
+<p><strong>1. <code>setup_ui</code> — 界面总装</strong></p>
+<p>"先看界面入口 <code>setup_ui</code>。这个函数只有二十几行，做的事情特别清楚：<strong>依次搭三样东西</strong>——搭页签、搭页面内容、搭底部按钮。它自己不画任何控件，就是把 <code>create_header</code>、<code>create_body</code>、<code>create_footer</code> 这三个函数串起来。这是典型的'总装函数'，看一眼就知道界面的骨架分三块。"</p>
+<p><strong>2. <code>create_header</code> — 页签注册</strong></p>
+<p>"<code>create_header</code> 更短，十几行。它创建一个 QTabWidget，然后把四个页签注册进去：管板型式、布管、管-板连接、轴向设计，默认停在布管页。四个页签的名字和顺序就写在这里，要改页签、加页签，来这个函数。"</p>
+<p><strong>3. <code>create_body</code> — 页面对象创建</strong></p>
+<p>"<code>create_body</code> 创建四个页面对象，用一个叫 QStackedWidget 的控件叠放在一起——可以理解成一摞卡片，切页签就是抽到最上面那张。这里有个细节：轴向设计页是带开关的，由 <code>ENABLE_AXIAL_DESIGN_PAGE</code> 这个配置决定要不要创建。"</p>
+<p><strong>4. <code>create_tube_layout_page</code> — 布管页布局</strong></p>
+<p>"第四个函数 <code>create_tube_layout_page</code> 是布管页的搭建，这个函数有五百多行，是界面部分最大的一个。但它结构一点都不乱，就是<strong>从左到右三段</strong>：</p>
+<p>第一段，左边参数表——建一个表格控件，设置行高、列宽，还有一堆显示细节。第二段，中间工具栏加画布——工具栏上那十一个按钮，换热管、拉杆、自由拉杆、中间挡管、旁路挡板、滑道、吊环螺钉、中间挡板、防冲板、折流板、径向开孔，都是在这里一个个 new 出来的，每个按钮绑定一个点击事件。中间还有一块 QGraphicsScene 画布，红轴绿轴两条坐标轴也是在画这里加上的。第三段，右边数量表——显示管孔数量分布，按行列出每一排上下各多少孔。</p>
+<p>所以这个函数虽然长，本质就是'左边参数、中间画布、右边数量'三块拼起来。谁要看某个按钮在哪定义的，搜按钮上的文字，比如'换热管'，就能定位到那一行。"</p>
+<blockquote>讲这里可以现场打开软件，指着左中右三块对应着说。</blockquote>
+<h3>第二组：数据是怎么加载和保存的</h3>
+<p><strong>5. <code>load_initial_data</code> — 初始数据加载</strong></p>
+<p>"下一组讲数据流。先看 <code>load_initial_data</code>，一千六百多行，是打开管束时最重要的加载函数。它内部是一条线走下来：</p>
+<p>第一，查这个产品的型式，判断是浮头式还是 U 型管，决定后面按哪套逻辑走。第二，按产品 ID 从数据库读参数，填进左边参数表。第三，读历史布管坐标——就是上次保存的管心位置，有就恢复回来，这样用户接着上次的状态继续做。第四，依次恢复各类元件：拉杆、挡板、防冲板这些，把图上该有的东西都重新画出来。</p>
+<p>这个函数体现了整个模块的设计思路：<strong>一切以产品 ID 为入口，打开时把数据库里的状态完整还原到界面上。</strong>"</p>
+<p><strong>6. <code>save_data</code> — 保存总入口</strong></p>
+<p>"<code>save_data</code> 是保存的总入口。它内部第一步是判断当前停在哪个页签，决定这次要保存哪几页的数据。有个特别的地方：如果在布管页点保存，它会先重新布一次管，再落库——保证存进去的坐标和当前参数是一致的，不会出现参数改了但坐标还是旧的那种不一致。"</p>
+<p><strong>7. <code>save_current_centers_to_product_json</code> — 坐标写 JSON</strong></p>
+<p>"这个函数专门把画布上所有管心坐标写成一个产品 JSON 文件，供下次打开时恢复。它内部先确定写到哪个目录——优先从数据库查产品配置的路径，查不到就用代码目录下的 coords 兜底；然后遍历画布上的圆心，做一遍数据清洗，最后写成 JSON。它还会在旁边再写一份布局签名，用来判断布管结果有没有变过。"</p>
+<p><strong>8. <code>sync_from_editor</code> — 参数同步</strong></p>
+<p>"<code>sync_from_editor</code> 在 <code>variable.py</code>。它做的事情是把界面实例上的一堆属性——选中的元件、画布坐标、是否对称、操作记录这些——同步到全局变量里。为什么要这么做？因为四个页签是分开的对象，它们要看到同一份数据，就靠这个全局变量做中转。这是各页数据一致性的基础。"</p>
+<h3>第三组：布管计算是怎么算的</h3>
+<p><strong>9. <code>compute_centers</code> — 布管核心算法</strong></p>
+<p>"接下来是核心算法 <code>compute_centers</code>，在 <code>tube_pass/core_calculation.py</code>，七百多行，是整个模块最核心的一段。它内部是这么搭的：</p>
+<p>第一步，准备几何参数。根据布管圆直径 D 和管外径 d，算出有效填充半径；再根据排列角度——三十度、四十五度还是六十度——算出横向间距和纵向间距。</p>
+<p>第二步，一行一行地生成第一象限的管心坐标。从 y 等于零开始，按行往上排，每行的管数根据当前行的可用宽度算出来，逐行算出这一行每根管的 x、y。这部分是主体，占了函数绝大部分篇幅，里面处理了各种边界情况——哪些管子超出布管圆要剔除、分程怎么考虑等等。</p>
+<p>第三步，镜像对称。第一象限算完之后，做三次镜像：左右翻、上下翻，得到全部四个象限的坐标。</p>
+<p>第四步，去重。镜像之后有些点在轴上会重复，用 round 到三位小数加一个集合去重的办法，把重复点去掉，最后输出成了 XY 坐标列表，外加各行列统计。</p>
+<p>所以这个函数的结构是：<strong>算参数 → 生成第一象限 → 三次镜像 → 去重输出。</strong> 讲到这里可以让大家看一眼函数开头和结尾的 return，中间不用逐行讲。"</p>
+<p><strong>10. <code>run_local_tube_layout</code> — 布管适配层</strong></p>
+<p>"<code>run_local_tube_layout</code> 在 <code>tube_pass/adapter.py</code>。界面上的参数不能直接喂给算法，这个函数负责转换。它内部：先规范化产品分程类型，判断是不是本地算法支持的类型；然后把界面字段映射成算法入参，做一轮校验——直径必须大于零、布管限定圆必须大于管径，不合法就直接报错；接着调用刚才那个 <code>compute_centers</code>；拿到结果后再整理成界面要的格式，包括管心坐标、每根管的半径、还有分程隔板的修正。它还会比较几种布置方案，挑管数更多的那个。"</p>
+<p><strong>11. <code>run_layout_tube_calculate</code> — C# 布管接口</strong></p>
+<p>"<code>run_layout_tube_calculate</code> 在 <code>api.py</code>。这是 Python 调 C# 的桥，函数本身很短。它加载 C# 的 <code>HE3DTB.dll</code>，把参数打包成 JSON 字符串传进去，C# 算完再把 JSON 字符串返回来。复杂算法在 C# 那边，Python 这里只是调用和拿结果。"</p>
+<p><strong>12. <code>call_piping_interface</code> — 内直径计算接口</strong></p>
+<p>"<code>call_piping_interface</code> 在 <code>piping_calculations.py</code>，是同一套调用方式：先生成 <code>PreDefined.json</code> 这个输入文件，再调动态库里的内直径计算接口。"</p>
+<h3>第四组：九种元件分别是怎么画的（约 12 分钟）</h3>
+<blockquote>【这一组都在 component 目录，一种元件一个文件，一共九个。每种都是"入口函数接点击、绘制函数生成图元"的套路，但各有各的讲究，下面逐个讲。】</blockquote>
+<p><strong>13. <code>draw_lagan_at_position</code> — 拉杆（<code>lagan.py</code>）</strong></p>
+<p>"第一种，拉杆，最基础的一种元件。画一根拉杆分四步：第一，确定直径，没传就从参数表里读换热管外径；第二，算出半径；第三，拿到画布对象，先找一下这个位置是不是已经有拉杆了，有就跳过，这是防重复；第四，创建一个可点击的圆加到画布上，同时把拉杆信息记到编辑器里，把这一步操作记进操作记录。所以别看是画个圆，它把直径来源、防重复、可选可删、操作记录都考虑进去了。后面几种元件画圆、防重复、记操作的套路，都是从这里来的。"</p>
+<p><strong>14. <code>build_free_form_lagan</code> 与 <code>compute_free_lagan_targets</code> — 自由拉杆（<code>free_lagan.py</code>）</strong></p>
+<p>"第二种，自由拉杆，也叫侧拉杆，装在布管圆外侧。主函数 <code>build_free_form_lagan</code> 先确定拉杆放哪——可以用户点选，也可以直接给坐标；再读换热管外径 do。关键在算位置：<code>compute_free_lagan_targets</code> 按排列方式分两条路，行排列就沿水平方向找每一行外侧该放拉杆的点，列排列就沿竖直方向找，<code>compute_free_lagan_col_targets</code> 和 <code>compute_free_lagan_row_targets</code> 分别管这两种。算完先用 <code>validate_free_lagan_targets</code> 校验一遍——拉杆长度和直径合不合理，通过了才调 <code>execute_free_lagan_batch</code> 批量画。<code>draw_free_lagan_at_position</code> 负责画单个，用红色实心圆，并标上 <code>is_side_rod=True</code> 表示是侧拉杆，方便后面按类型删除。配套的 <code>delete_selected_side_rods</code> 做删除。"</p>
+<p><strong>15. <code>build_center_dangguan</code> 与 <code>draw_center_dangguan_at_position</code> — 中间挡管（<code>center_dangguan.py</code>）</strong></p>
+<p>"第三种，中间挡管，是挡在两排换热管之间起导流作用的小管。前面 <code>prompt_center_dangguan_params</code> 先弹个窗问安装方式，这个参数只作记录、不影响画法。主函数 <code>build_center_dangguan</code> 的重点是支持选中和删除——它会检查这次选的管坐标对是不是已经在列表里，避免重复添加，还专门修复了对称模式下多选删除的问题。<code>draw_center_dangguan_at_position</code> 画单个，用紫色空心的样式，画之前先校验这个位置能不能放。这个文件里还有一组几何小函数——<code>calculate_line_intersections</code>、<code>is_point_between_parents</code>、<code>is_point_midpoint</code>——专门算线段交点、判断点是不是落在两管之间、是不是中点，中间挡管的定位就靠它们。"</p>
+<p><strong>16. <code>draw_converted_lagan_at_position</code> — 转换拉杆（<code>converted_lagan.py</code>）</strong></p>
+<p>"第四种，转换拉杆，逻辑最轻。它指的是由中间挡管转换过来的拉杆。函数先直接调前面那个 <code>draw_lagan_at_position</code> 画一个普通拉杆，画完打个标记 <code>from_center_dangguan = True</code>，说明它的来历。配套几个小函数：<code>add_converted_lagan_coord</code> 把坐标记进缓存并去重，<code>mark_converted_lagan_flags_on_scene</code> 给场景里已有的拉杆补上回转标记，<code>find_converted_lagan_items_at_coords</code> 按坐标把这些拉杆找出来。这个文件只有两百多行，是九个里最短的。"</p>
+<p><strong>17. <code>on_side_block_click</code> 与 <code>build_side_dangban</code> — 旁路挡板（<code>side_dangban.py</code>）</strong></p>
+<p>"第五种，旁路挡板，贴在折流板边缘挡住壳程旁流。入口 <code>on_side_block_click</code> 先判断是不是在折流板切口外，再弹一个输入框问挡板厚度，默认十五毫米。这里最有讲的是算长度——<code>calculate_level_side_dangban_length</code> 先读换热管外径和桥宽，取选中点的纵坐标，找出同一排的管子和拉杆，再结合弯曲半径 R_bend 算出挡板该多长；<code>calculate_vertical_side_dangban_length</code> 是竖直方向的对应版本。<code>build_side_dangban</code> 生成图元，有个硬约束：所有挡板必须落在折流板外径圆内、还要紧贴边缘；<code>build_single_side_dangban</code> 是只画单侧的版本。删除用的 <code>delete_selected_side_blocks</code> 支持对称模式下把所有相关挡板一起删掉。"</p>
+<p><strong>18. <code>on_center_dangban_click</code> 与 <code>build_center_dangban</code> — 中间挡板（<code>center_dangban.py</code>）</strong></p>
+<p>"第六种，中间挡板，限制最严——只允许画在分程隔板两侧的换热管之间。入口 <code>on_center_dangban_click</code> 一进来就是一连串校验：先确认选中的是两根管，<code>check_partition_side_for_two</code> 判断这两根是不是分处隔板两侧，<code>_check_geometric_intersection</code> 再查几何上有没有干涉，都通过了才往下读厚度、算距离和桥宽。<code>build_center_dangban</code> 生成紫色挡板，支持任意角度，对称模式下会自动把所有对应位置的挡板都画出来；<code>initial_center_dangban</code> 负责从库的中间挡板表把历史挡板重建回画布。"</p>
+<p><strong>19. <code>on_dangban_click</code> 与 <code>build_impingement_plate</code> — 防冲板（<code>impingement_plate.py</code>）</strong></p>
+<p>"第七种，防冲板，是九个里最大的一个文件，三千三百多行。入口 <code>on_dangban_click</code> 先把选中的管按 y 坐标分成上下两组，再弹参数框，让用户选防冲板形式、厚度、折边角度、宽度、方位角、距离和放置位置。主函数 <code>build_impingement_plate</code> 一千三百多行，核心是分形式处理：平板形用选中圆心的间距当板宽；折边形要用 A、P、Q、B 四个点建一个局部坐标系来定位。画板的同时必须算出哪些换热管被板压到——平板用 <code>calculate_and_update_interfering_tubes</code>、折边用 <code>calculate_and_update_bend_interfering_tubes</code>、焊接式用 <code>calculate_welded_impingement_interfering_tubes</code>，把干涉的管子标出来，设计人员据此判断要不要调整。另外 <code>edit_baffle</code> 改参数、<code>delete_selected_baffles</code> 删除，都齐备。"</p>
+<p><strong>20. <code>on_green_slide_click</code> 与 <code>build_huadao</code> — 滑道（<code>slipway.py</code>）</strong></p>
+<p>"第八种，滑道。入口 <code>on_green_slide_click</code> 弹参数对话框，参数有滑道定位、滑道形式（板式还是圆钢）、数量、支撑导轨，还会根据产品型式控制哪些输入框显示哪些隐藏。<code>build_huadao</code> 是中转，它做两件事：把上一版滑道干涉删掉的管先补回来，再把参数字符串转成数值，然后调 <code>draw_slide_with_params</code> 真正绘制。这个函数近六百行，是绘制主体，处理滑道和换热管的干涉删管，还用一个 <code>_slipway_draw_in_progress</code> 标志防止嵌套重入。另外 <code>restore_slipway_from_saved</code> 负责打开界面时从库里把滑道恢复出来。"</p>
+<p><strong>21. <code>on_screw_ring_click</code> 与 <code>build_screw_ring</code> — 吊环螺钉（<code>screw_ring.py</code>）</strong></p>
+<p>"第九种，吊环螺钉，装在管板上供起吊用。入口 <code>on_screw_ring_click</code> 从参数表读起始方位角、孔中心距、数量，弹参数框。它有个特殊逻辑：如果用户选中的换热管原本就带径向开孔，就直接在那个位置画吊环螺钉，不再弹窗。<code>build_screw_ring</code> 画的时候用极坐标定位——把角度换成极角，算出圆心 cx、cy，画一个蓝色圆，再加三条内线表示螺钉。<code>is_screw_ring_clear</code> 是干涉检查，判断这个吊环圆跟换热管、拉杆、已删除的管有没有重叠。数据落地有专门的 <code>build_sql_for_screw_ring</code>，先删掉这个产品的旧记录再写新的；<code>restore_screw_rings_from_saved</code> 负责从库恢复。</p>
+<p>"这九种元件讲完，大家会发现套路是统一的：<strong>入口接点击、读参数、校验、绘制函数生成图元、记录操作、支持编辑和删除、最后能从库恢复。</strong> 差别只在每种元件自己的几何算法——拉杆最简单，防冲板和滑道最复杂。 component 目录里搜每种元件的文件名，就能找到对应的那一套。"</p>
+<h3>第五组：其他页签与校验同步</h3>
+<p><strong>22. 轴向设计页</strong></p>
+<p>"轴向设计页两个函数：<code>_setup_ui</code> 搭界面，上面是一张元件表可以增删改，下面是轴向剖面图；<code>initial_draw_layout</code> 按元件表和管子参数把整张轴向图重画一遍，每次切到这个页或者元件表改了就触发。"</p>
+<p><strong>23. 管板型式页与管-板连接页</strong></p>
+<p>"这两个页签的结构很像，都是 <code>setup_ui</code> 搭界面、<code>showEvent</code> 加载数据。特点是延迟加载——切到这一页的时候才触发 <code>showEvent</code>，按当前产品型式选示意图、恢复之前保存的连接形式。管-板连接页还会根据管板是不是复合板自动选一个默认连接形式。"</p>
+<p><strong>24. <code>sync_tube_sheet_ad</code> — 管板 AD 同步</strong></p>
+<p>"<code>sync_tube_sheet_ad</code> 是个防呆校验。布管算出来的 AD 值，和用户手工填的 AD 值可能不一致。这个函数先查库里当前存的 AD 值，然后按规则比对：误差在百分之五以内，或者用户之前就是接受的推荐值，就用程序算的值直接更新；超出范围就走确认回调，弹窗问用户要不要覆盖。这样既能自动同步小误差，又不会因为异常差异悄悄改错参数。"</p>
+<h3>第六组：出量与入口</h3>
+<p><strong>25. <code>process_and_save_to_quantity_table</code> — 管数统计与数量表</strong></p>
+<p>"最后是出量。布管算完的结果是 JSON，里面是每根管的坐标。这个函数先把 JSON 读进来，解析出管心坐标，然后按 Y 坐标分组——就是统计每一排有几根管，最后写进数量表。这就是整个流程的收尾，把布管结果变成甲方能用的统计表。"</p>
+<p><strong>26. <code>run_tube_design_gui</code> 与 <code>calculate_params</code> — 入口与编排</strong></p>
+<p>"两个收尾的函数。<code>run_tube_design_gui</code> 在 <code>main.py</code>，是模块入口，启动界面，同时监听 JSON 文件变化自动同步回数据库。<code>calculate_params</code> 在 <code>TubeDistributionCore.py</code>，是对外提供的接口层，把'读参数、校验、调计算、整理输出'这一串编排起来，界面端和 C# 端都用它。</p>
+<p>代码部分就讲到这里。大家可以看到，这些函数虽然数量多、个别的行数也很长，但内部都是分几步走的固定套路，按前缀找就行——<code>create_</code> 是搭界面，<code>on_</code> 是响应点击，<code>compute_</code> 是纯计算，<code>draw_</code>/<code>build_</code> 是画图，<code>sync_</code> 是同步校验。"</p>
+<h2>四、数据存在哪些表、每个字段什么意思（8 分钟）</h2>
+<blockquote>【打开 Navicat，连到 <code>产品设计活动库</code>，指着表讲。这一段不讲"从哪里读取"——那部分逻辑比较乱，我们只看"存到哪、存什么"。】</blockquote>
+<p>"最后讲一下数据落地。管束相关的数据都存在 MySQL 的<code>产品设计活动库</code>里，表名统一以<code>产品设计活动表_</code>开头。我按用途分几类讲，大家对着 Navicat 看。"</p>
+<h3>第一类：布管主参数与结果</h3>
+<p>"<strong>第一张，<code>产品设计活动表_布管参数表</code>。</strong> 这是布管的主参数表，字段很规整：产品ID、参数名、参数值、单位。就是一行一个参数，比如管心距、排布角度都存在这里。表里还有个'布管参数更改状态'，记录参数是不是被改过。这张表数据量最大，现在有七百多行，因为每个产品都有一堆参数。</p>
+<p><strong>第二张，<code>产品设计活动表_布管输入表</code>和<code>布管结果表</code>。</strong> 这两张是一对，结构是 <code>产品ID + key + value</code> 这样的键值对。输入表存的是喂给计算接口的原始参数，结果表存的是算完的输出。结果表里还有个 <code>value_json</code> 字段，是 JSON 格式，存结构化的结果。这两张表相当于计算接口的'入参快照'和'出参快照'，方便追溯——哪次算了什么、算出什么，都能查到。</p>
+<p><strong>第三张，<code>产品设计活动表_布管计算结果表</code>。</strong> 这张存的是关键计算结果，字段有计算ID、产品ID、计算值名称、计算值，还有产品类型——1 是浮头式、2 是 U 型管。另外有个 <code>产品ID_hash</code> 字段，是产品ID 的哈希，用来做唯一索引、加速查询。"</p>
+<h3>第二类：管心坐标与数量统计</h3>
+<p>"<strong>第四张，<code>产品设计活动表_布管元件表</code>。</strong> 这张存的是画布上的所有元件，字段是产品ID、坐标、元件类型、元件数量、是否布置滑道。重点是<code>元件类型</code>这个字段，它是个编码：0 是拉杆、1 是最左最右拉杆、2 是中间挡管、3 是旁路挡板、4 是中间挡板、5 是平板式防冲板、6 是折边式防冲板、7 是删除的圆心、8 是滑道干涉删掉的换热管、9 是吊环螺钉。所以画布上每一种图元，都是按这个编码存进去的，恢复的时候再按编码画回来。</p>
+<p><strong>第五张，三张数量表：<code>布管数量表_水平</code>、<code>布管数量表_竖直</code>、<code>布管数量表_显示</code>。</strong> 这三张结构几乎一样，字段是产品ID、行号、管孔数量、删除管孔位置、还有一个 R 值。水平表按水平中心线分行，记每一排上、下各多少孔；竖直表按竖直中心线分，记左、右各多少孔；显示表是前面算出来的一个展示副本。<code>删除管孔位置</code>是长文本，存的是哪些孔被删掉了。"</p>
+<h3>第三类：各类内构件</h3>
+<p>"<strong>第六类，一组内构件表。</strong> 它们的字段风格很像，都是'坐标 + 宽度 + 操作顺序'：</p>
+<p>- <code>布管中间挡板表</code>、<code>布管旁路挡板表</code>、<code>布管防冲板表</code>：存各自的位置坐标、宽度，<code>操作顺序</code>这个字段是开发时留的，注释写着'存个操作顺序，以备不时之需'。- 防冲板表多了两个字段：<code>防冲板类型</code>，1 是平板形、2 是圆弧形；<code>放置位置</code>，1 是参照管中心连线、2 是参照管顶部连线。- <code>布管焊接式防冲板表</code>：这个是焊接式的专用表，字段更细，有防冲板厚度、折边角度、宽度、方位角、至圆筒内壁距离，还有'删除的换热管'——记下被板压到而删掉的管子。- <code>布管吊环螺钉表</code>：存角度、中心距、圆直径这三个定位参数。</p>
+<p>这几张表当前项目里有一些是空的——比如吊环螺钉、旁路挡板、焊接式防冲板——说明这些功能代码里有、但这个项目还没用到。"</p>
+<h3>第四类：交叉布管、管口与其他</h3>
+<p>"<strong>第七类，<code>布管交叉布管表</code>。</strong> 这张稍微复杂，针对三排交叉布管，字段有每一排是否布置、每一排的交叉类型——0 是未交叉、2 是两管交叉、4 是四管交叉，还有 x 轴还是 y 轴，以及三排的绝对坐标对，用 JSON 存。</p>
+<p><strong>第八类，<code>布管管口表</code>。</strong> 存管口号、连通方向、选中管孔的绝对坐标。</p>
+<p><strong>第九类，两个辅助表。</strong> <code>布管元件信息表</code>存轴向相关的元件信息——序号、距前一个元件的距离、元件厚度、元件类型；<code>布管换热管信息表</code>是换热管参数的键值对。<code>布管操作记录表</code>记了个'是否调过接口'的标记。"</p>
+<h3>第五类：管板相关</h3>
+<p>"<strong>最后一类，管板的两张表。</strong></p>
+<p><code>产品设计活动表_管板形式表</code>：存管板型式，字段有管板形式示意图、管板类型、参数符号、默认值，还有个更改状态。</p>
+<p><code>产品设计活动表_管板连接表</code>：存管-板连接形式，字段有参数名、参数值、连接示意图、连接方式、更改状态。重点是<code>管板类型</code>字段，编码是：0 是复合管板、1 是整体管板，a、b、c、d 是几种具体的连入型式。</p>
+<p>"这两张表对应前面讲的管板型式页和管-板连接页，前面界面上选的东西，最后就落到这两张表里。"</p>
+<p><strong>小结：</strong></p>
+<p>"所以整体上，管束的数据分成五大类：主参数与计算结果、坐标与数量统计、各类内构件、交叉布管与管口、管板。所有表都用产品ID 关联，一个产品的所有布管数据，就是这二十张表里产品ID 相同的那些行。这就是数据落地的全貌，大家现在可以对着 Navicat 看一眼。"</p>
+<h2>收尾：如果后续要加一个产品</h2>
+<p>"最后说一下可能关心的：以后加一个产品怎么加。</p>
+<p>这里要把边界说清楚。加产品不是在我这个管束模块里加，而是在产品管理那边做。我这边是靠产品 ID 驱动的——产品管理那边一确认产品，会发个信号过来，我收到新 ID 就去数据库把这个产品的参数拉过来，后面的布管流程自动就跑起来了。</p>
+<p>对使用方来说，新增产品就是在产品管理里填产品定义。如果跟现有产品类似，还有个复制产品功能，直接复制一份再改参数，连文件夹都建好。这两条对应的代码是 <code>save_new_product</code> 和 <code>copy_selected_product</code>，在产品管理模块，不在我这里。</p>
+<p>我这边要做的，就是保证不管产品怎么加，只要 ID 传过来、参数在库里，我都能接住。"</p>
+<h2>附录：几个可能被问到的问题</h2>
+<p><strong>问：布管算法到底用哪一套？</strong>有两条路径：本地 <code>tube_pass/core_calculation.py</code> 里有一套 Python 实现，<code>compute_centers</code>；<code>api.py</code> 的 <code>run_layout_tube_calculate</code> 能调 C# 的 <code>HE3DTB.dll</code>。按配置和场景选其中一条。</p>
+<p><strong>问：为什么 <code>My_Piping.py</code> 有四万多行？</strong>历史原因，画图加交互都堆在主类里了。已经把元件的画法拆到 <code>component</code> 目录——防冲板、拉杆、滑道、旁路挡板都在里面。</p>
+<p><strong>问：某个具体实现细节被问到怎么办？</strong>不要现场编。直接说"我带您看一下代码"，点开对应函数，从函数注释和开头讲起，沿着函数内部一步步往下追。</p>
+<p><strong>问：数据是存在本地还是服务器？</strong>管束数据存在服务器的 MySQL <code>产品设计活动库</code> 里，本地 SQLite 存的是另外一些产品参数，不在我这个模块的讲解范围内。</p>
+
+</section>
+</body>
+</html>

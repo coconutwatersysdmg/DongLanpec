@@ -5,6 +5,7 @@ EPS = 1e-9
 MAX_LOOP = 5000
 
 
+# TODO compute_centers — 布管核心算法
 def compute_centers(
     Cat,
     D: float,

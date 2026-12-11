@@ -259,6 +259,7 @@ class TubeSheetConnectionPage(QWidget):
         # 页面创建后延迟恢复（productID 可能稍后才就绪）
         QTimer.singleShot(100, lambda: self._restore_saved_connection_state())
 
+    # TODO showEvent — 连接页加载
     def showEvent(self, event):
         """每次进入管板连接页时恢复上次保存的节点与参数表。"""
         super().showEvent(event)
@@ -494,6 +495,7 @@ class TubeSheetConnectionPage(QWidget):
             traceback.print_exc()
             return None
 
+    # TODO setup_ui — 连接页布局
     def setup_ui(self):
         """主布局"""
         main_layout = QVBoxLayout(self)

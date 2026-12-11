@@ -657,6 +657,7 @@ def determine_y_axis(self, A, B, x_axis):
 # 防冲板
 
 
+# TODO on_dangban_click — 防冲板按钮
 def on_dangban_click(self):
     """防冲板"""
     from PyQt5.QtWidgets import (
@@ -1231,6 +1232,7 @@ def on_dangban_click(self):
     )
 
 
+# TODO build_impingement_plate — 防冲板绘制
 def build_impingement_plate(
         self,
         selected_centers,

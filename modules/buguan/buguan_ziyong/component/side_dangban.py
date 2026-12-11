@@ -60,6 +60,7 @@ def is_outside_baffle_cut(self):
     return False  # 所有点都在折流板切口之间
 
 # 旁路挡板
+# TODO on_side_block_click — 旁路挡板按钮
 def on_side_block_click(self):
     """旁路挡板"""
     from PyQt5.QtWidgets import (
@@ -496,7 +497,7 @@ def on_side_block_click(self):
     self.confirm_btn.clicked.connect(on_confirm)
     self.close_btn.clicked.connect(on_close)
     dialog.exec_()
-#TODO 计算水平旁路挡板宽度
+#TODO calculate_level_side_dangban_length — 计算水平旁路挡板宽度
 def calculate_level_side_dangban_length(self, selected_centers, block_height, prompt_user: bool = True):
     """
     计算旁路挡板宽度（长度）
@@ -909,6 +910,7 @@ def calculate_vertical_side_dangban_length(self, selected_centers, block_height,
         self.side_dangban_length = 0.0
         return 0.0
 
+# TODO build_side_dangban — 旁路挡板构建
 def build_side_dangban(self, selected_centers, block_length, block_height):
     self.operation_order += 1
     """构建旁路挡板，确保所有挡板都在折流/支持板外径圆内且紧贴边缘"""

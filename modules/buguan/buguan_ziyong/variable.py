@@ -72,6 +72,7 @@ _current_editor = None  # 存储当前活跃的 TubeLayoutEditor 实例引用
 
 
 # ========== 同步函数 ==========
+# TODO sync_from_editor — 参数同步
 def sync_from_editor(editor):
     """
     从编辑器实例同步属性到全局变量
