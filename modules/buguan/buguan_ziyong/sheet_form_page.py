@@ -550,7 +550,7 @@ class SheetFormPage(QWidget):
         if hx in {"NEN", "NEN(H)"}:
             return "b", False
         # 固定 e 型，不允许修改
-        if hx in {"AEM", "BEM"}:
+        if hx in {"AEM", "AEL", "BEM"}:
             return "e", False
 
         return default_type, allow_modify
@@ -654,7 +654,7 @@ class SheetFormPage(QWidget):
             hx = ""
         if hx in ["NEN", "NEN(H)"]:
             return "b_a"
-        if hx in {"AEM", "BEM"}:
+        if hx in {"AEM", "AEL", "BEM"}:
             return "e_a"
         return None
 

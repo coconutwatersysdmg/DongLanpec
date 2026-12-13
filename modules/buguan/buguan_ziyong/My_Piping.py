@@ -5443,7 +5443,7 @@ class TubeLayoutEditor(QMainWindow):
                                 if not self.heat_exchanger:
                                     self.heat_exchanger = "AEU"
                                 # 根据换热器型号计算DL
-                                if self.heat_exchanger in ["AEU", "BEU", "BEM", "NEN", "AEM", "AKU", "BKU", "NEN(H)"]:
+                                if self.heat_exchanger in ["AEU", "BEU", "BEM", "NEN", "AEM", "AEL", "AKU", "BKU", "NEN(H)"]:
                                     # 计算方式1: DL = Di - 2×b₃，其中b₃ = max(0.25×do, 8mm)
                                     b3 = max(0.25 * do, 8.0)  # 取两者较大值作为b3
                                     DL = Di - 2 * b3
@@ -6021,7 +6021,7 @@ class TubeLayoutEditor(QMainWindow):
                                 print("无法计算DL：未获取到换热器型号")
                             else:
                                 # 根据换热器型号计算DL
-                                if self.heat_exchanger in ["AEU", "BEU", "BEM", "NEN", "AEM", "AKU", "BKU", "NEN(H)"]:
+                                if self.heat_exchanger in ["AEU", "BEU", "BEM", "NEN", "AEM", "AEL", "AKU", "BKU", "NEN(H)"]:
                                     # 计算方式1: DL = Di - 2×b₃，其中b₃ = max(0.25×do, 8mm)
                                     b3 = max(0.25 * do, 8.0)  # 取两者较大值作为b3
                                     DL = Di - 2 * b3
@@ -6188,7 +6188,7 @@ class TubeLayoutEditor(QMainWindow):
         except Exception:
             pass
 
-        if self.heat_exchanger in ["BEM", "NEN", "AEM", "NEN(H)"]:
+        if self.heat_exchanger in ["BEM", "NEN", "AEM", "AEL", "NEN(H)"]:
             self.header.setCurrentIndex(0)  # 管板形式页面
             self.stacked_widget.setCurrentIndex(0)
         else:
@@ -7461,7 +7461,7 @@ class TubeLayoutEditor(QMainWindow):
             di_result = qtzj.cal_qiaotineizhijing_NEN(
                 self.productID, self.isDi_change, self.isDN_change, user_Di, user_DN, user_Dit
             )
-        elif self.heat_exchanger in ["AEM"]:
+        elif self.heat_exchanger in ["AEM", "AEL"]:
             di_result = qtzj.cal_qiaotineizhijing_AEM(
                 self.productID, self.isDi_change, self.isDN_change, user_Di, user_DN, user_Dit
             )
@@ -8240,7 +8240,7 @@ class TubeLayoutEditor(QMainWindow):
         # 根据产品型式判断热交换器类型
         if product_type_str in ["AEU", "BEU", "AKU", "BKU"]:
             he_type = "2"  # U型管式
-        elif product_type_str in ["NEN", "BEM", "AEM", "NEN(H)"]:
+        elif product_type_str in ["NEN", "BEM", "AEM", "AEL", "NEN(H)"]:
             he_type = "1"  # 固定管板式
         elif product_type_str in ["AES", "BES"]:
             he_type = "0"  # 浮头式
@@ -8263,7 +8263,7 @@ class TubeLayoutEditor(QMainWindow):
                             # 根据产品型式判断热交换器类型
                             if product_type_str in ["AEU", "BEU", "AKU", "BKU"]:
                                 he_type = "2"  # U型管式
-                            elif product_type_str in ["NEN", "BEM", "AEM", "NEN(H)"]:
+                            elif product_type_str in ["NEN", "BEM", "AEM", "AEL", "NEN(H)"]:
                                 he_type = "1"  # 固定管板式
                             elif product_type_str in ["AES", "BES"]:
                                 he_type = "0"  # 浮头式
@@ -9090,7 +9090,7 @@ class TubeLayoutEditor(QMainWindow):
         # 根据产品型式判断热交换器类型
         if product_type_str in ["AEU", "BEU", "AKU", "BKU"]:
             he_type = "2"  # U型管式
-        elif product_type_str in ["NEN", "BEM", "AEM", "NEN(H)"]:
+        elif product_type_str in ["NEN", "BEM", "AEM", "AEL", "NEN(H)"]:
             he_type = "1"  # 固定管板式
         elif product_type_str in ["AES", "BES"]:
             he_type = "0"  # 浮头式
@@ -9113,7 +9113,7 @@ class TubeLayoutEditor(QMainWindow):
                             # 根据产品型式判断热交换器类型
                             if product_type_str in ["AEU", "BEU", "AKU", "BKU"]:
                                 he_type = "2"  # U型管式
-                            elif product_type_str in ["NEN", "BEM", "AEM", "NEN(H)"]:
+                            elif product_type_str in ["NEN", "BEM", "AEM", "AEL", "NEN(H)"]:
                                 he_type = "1"  # 固定管板式
                             elif product_type_str in ["AES", "BES"]:
                                 he_type = "0"  # 浮头式
@@ -10802,6 +10802,7 @@ class TubeLayoutEditor(QMainWindow):
             "BEM",
             "NEN",
             "AEM",
+            "AEL",
             "AKU",
             "BKU",
             "NEN(H)",
@@ -10946,7 +10947,7 @@ class TubeLayoutEditor(QMainWindow):
             """内部工具函数：按原逻辑根据换热器型号计算 DL。"""
             heat_exchanger_type_local = self.heat_exchanger or "AEU"
 
-            if heat_exchanger_type_local in ["AEU", "BEU", "BEM", "NEN", "AEM", "AKU", "BKU", "NEN(H)"]:
+            if heat_exchanger_type_local in ["AEU", "BEU", "BEM", "NEN", "AEM", "AEL", "AKU", "BKU", "NEN(H)"]:
                 # 计算方式1: DL = Di - 2b₃, b₃ = max(0.25do, 8)
                 b3_local = max(0.25 * do_value_local, 8.0)
                 dl_local = di_value_local - 2 * b3_local
@@ -14446,7 +14447,7 @@ class TubeLayoutEditor(QMainWindow):
 
         # 4. 按换热器类型+管程数更新中心距
         # 4.1 浮头式换热器（AES、BES）
-        if self.heat_exchanger in ["AES", "BES", "NEN", "BEM", "AEM", "NEN(H)"]:
+        if self.heat_exchanger in ["AES", "BES", "NEN", "BEM", "AEM", "AEL", "NEN(H)"]:
             # 获取浮头式对应的中心距（竖直/水平一致）
             if do_value not in aes_bes_map or range_type not in aes_bes_map[do_value]:
                 print(
@@ -16801,7 +16802,7 @@ class TubeLayoutEditor(QMainWindow):
                                 _b_2 = _b_n + 1.5
                                 _dl_limit = _di_val - 2 * (_b_1 + _b_2 + _b)
                             else:
-                                # AEU/BEU/AEM/BEM/AKU/BKU/NEN 等：DL = Di - 2*b3
+                                # AEU/BEU/AEM/AEL/BEM/AKU/BKU/NEN 等：DL = Di - 2*b3
                                 _b3 = max(0.25 * _do_val, 8.0)
                                 _dl_limit = _di_val - 2 * _b3
 
@@ -17335,7 +17336,7 @@ class TubeLayoutEditor(QMainWindow):
         # 避免启动/加载时刷屏输出大量参数
         self.all_params = params
         # 归一化参数名/外径基准取值：库或模板中带空格、「是否以外径为基准*」等时，必须仍命中 special_params，
-        # 否则会落成默认可编辑 QComboBox（AEM/BEM 等先开管板页时表现尤为明显）。
+        # 否则会落成默认可编辑 QComboBox（AEM/AEL/BEM 等先开管板页时表现尤为明显）。
         try:
             for _p in params:
                 if not isinstance(_p, dict) or _p.get("参数名") is None:
@@ -18151,7 +18152,7 @@ class TubeLayoutEditor(QMainWindow):
             else getattr(self, "heat_exchanger", "") or ""
         ).strip().upper()
         u_types = set(self._U_TUBE_HEX_TYPES)
-        non_u_types = {"AES", "BES", "NEN", "BEM", "AEM", "NEN(H)"}
+        non_u_types = {"AES", "BES", "NEN", "BEM", "AEM", "AEL", "NEN(H)"}
         if text not in ("8", "10", "12"):
             return None
         if hx not in u_types and hx not in non_u_types:
@@ -18247,17 +18248,17 @@ class TubeLayoutEditor(QMainWindow):
             return
 
         # 分程形式显示规则（严格按表）：
-        # 1      -> AES BES NEN BEM AEM（固定管板式与浮头式同类示意图）
-        # 2      -> AEU BEU AKU BKU AES BES NEN BEM AEM
-        # 4.1    -> AES BES NEN BEM AEM
-        # 4.2.x  -> AEU BEU AKU BKU AES BES NEN BEM AEM
-        # 4.3.x  -> AES BES NEN BEM AEM
-        # 6.1.x  -> AES BES NEN BEM AEM
-        # 6.2.x  -> AEU BEU AKU BKU AES BES NEN BEM AEM
+        # 1      -> AES BES NEN BEM AEM AEL（固定管板式与浮头式同类示意图）
+        # 2      -> AEU BEU AKU BKU AES BES NEN BEM AEM AEL
+        # 4.1    -> AES BES NEN BEM AEM AEL
+        # 4.2.x  -> AEU BEU AKU BKU AES BES NEN BEM AEM AEL
+        # 4.3.x  -> AES BES NEN BEM AEM AEL
+        # 6.1.x  -> AES BES NEN BEM AEM AEL
+        # 6.2.x  -> AEU BEU AKU BKU AES BES NEN BEM AEM AEL
         hx_norm = str(getattr(self, "heat_exchanger", "") or "").strip().upper()
-        # non_u：与 AES/BES 同类的“非 U 管”布置示意图；AEM 固定管板式此前漏写导致下拉无任何图片
-        non_u_types = {"AES", "BES", "NEN", "BEM", "AEM"}
-        u_and_common_types = {"AEU", "BEU", "AKU", "BKU", "AES", "BES", "NEN", "BEM", "AEM", "NEN(H)"}
+        # non_u：与 AES/BES 同类的“非 U 管”布置示意图；AEM/AEL 固定管板式此前漏写导致下拉无任何图片
+        non_u_types = {"AES", "BES", "NEN", "BEM", "AEM", "AEL"}
+        u_and_common_types = {"AEU", "BEU", "AKU", "BKU", "AES", "BES", "NEN", "BEM", "AEM", "AEL", "NEN(H)"}
 
         # 根据管程程数加载对应图片，同时关联标识
         if tube_pass == "2":
@@ -18656,8 +18657,8 @@ class TubeLayoutEditor(QMainWindow):
                 except Exception:
                     pass
 
-            # 交互前移：当管程程数改为1且型号为AEM/BEM/NEN时，立即询问是否置0固定管板槽宽/槽深
-            if str(tube_pass_text).strip() == "1" and getattr(self, "heat_exchanger", None) in ("AEM", "BEM", "NEN", "NEN(H)"):
+            # 交互前移：当管程程数改为1且型号为AEM/AEL/BEM/NEN时，立即询问是否置0固定管板槽宽/槽深
+            if str(tube_pass_text).strip() == "1" and getattr(self, "heat_exchanger", None) in ("AEM", "AEL", "BEM", "NEN", "NEN(H)"):
                 # 同一轮值变更可能触发两次回调（text/index），这里做一次性防重
                 if not getattr(self, "_tube_pass_one_prompt_shown", False):
                     self._tube_pass_one_prompt_shown = True
@@ -18776,9 +18777,9 @@ class TubeLayoutEditor(QMainWindow):
             self.draw_baffle_plates()
 
     def _tubebox_flat_cover_component_name(self):
-        """管程侧平盖元件名称：AEM/NEN 为前端管箱平盖，其余型式为管箱平盖。"""
+        """管程侧平盖元件名称：AEM/AEL/NEN 为前端管箱平盖，其余型式为管箱平盖。"""
         hx = getattr(self, "heat_exchanger", None)
-        if hx in ("AEM", "NEN", "NEN(H)"):
+        if hx in ("AEM", "AEL", "NEN", "NEN(H)"):
             return "前端管箱平盖"
         return "管箱平盖"
 

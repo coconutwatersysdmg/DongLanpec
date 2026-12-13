@@ -185,6 +185,37 @@ class UndoableItemDelegate(QStyledItemDelegate):
 
 
 #已修改
+def _value_columns_for_mode(mode, table):
+    """
+    返回指定表允许显示下拉框的"参数值列"列号列表（按表头 UserRole 字段名动态定位）。
+    需求改动：单位列挪到数值之后（最右），数值列位置不再固定（设计数据换热器 2/3、容器 2，通用数据 2），
+    故不能再用写死的 [3,4]/[3]，否则下拉框会错误地出现在"单位"列。
+    定位失败时回退到旧列号，保证不至于完全失效。
+    """
+    try:
+        from modules.condition_input.funcs.funcs_cdt_input import get_header_column_map
+        header_map = get_header_column_map(table)
+        if mode == "design":
+            cols = []
+            for field in ("壳程数值", "管程数值"):
+                c = header_map.get(field)
+                if c is not None:
+                    cols.append(c)
+            if cols:
+                return cols
+            return [3, 4]
+        else:
+            # 通用数据表的数值字段在数据库中名为「数值」（非「参数值」）
+            c = header_map.get("数值")
+            if c is None:
+                c = header_map.get("参数值")
+            if c is not None:
+                return [c]
+            return [3]
+    except Exception:
+        return [3, 4] if mode == "design" else [3]
+
+
 class SmartDelegate(QStyledItemDelegate):
     def __init__(self, table, viewer, undo_stack, dropdown_config=None, mode="design"):
         super().__init__(table)
@@ -274,8 +305,8 @@ class SmartDelegate(QStyledItemDelegate):
             from modules.condition_input.funcs.funcs_def_check import param_name_from_item
             param_name = param_name_from_item(param_item)
 
-            # ✅ 限定只在“参数值列”才显示下拉框（如设计数据第3、4列，通用数据第3列）
-            allowed_columns = [3, 4] if self.mode == "design" else [3]
+            # ✅ 限定只在"参数值列"才显示下拉框（按字段名定位，单位列挪到最右后列号不再固定）
+            allowed_columns = _value_columns_for_mode(self.mode, self.table)
             if self.dropdown_delegate and param_name in self.dropdown_delegate.config and index.column() in allowed_columns:
                 return self.dropdown_delegate
 
@@ -646,7 +677,7 @@ def handle_paste(table, undo_stack, line_tip=None, viewer=None):
 
             if isinstance(delegate, SmartDelegate) and delegate.dropdown_delegate:
                 dropdown_conf = delegate.dropdown_delegate.config.get(param_name)
-                allowed_columns = [3, 4] if validation_mode == "design" else [3]
+                allowed_columns = _value_columns_for_mode(validation_mode, table)
 
                 if dropdown_conf and col in allowed_columns:
                     allowed = dropdown_conf.get("options", [])

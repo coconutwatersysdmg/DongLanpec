@@ -351,7 +351,12 @@ class DesignConditionInputViewer(QWidget):
             if table is not None:
                 row = self._find_row_by_param_name(table, "是否以外径为基准*")
                 if row >= 0:
-                    it = table.item(row, 3)
+                    # 列号按字段名定位（单位列挪到最右后，数值列号由 3 变为 2）
+                    # 通用数据表数值字段名为「数值」（非「参数值」）
+                    from modules.condition_input.funcs.funcs_cdt_input import get_header_column_map as _gcm
+                    _hm = _gcm(table)
+                    _vcol = _hm.get("数值", _hm.get("参数值", 3))
+                    it = table.item(row, _vcol)
                     cur = it.text().strip() if it and it.text() else ""
                     self._outer_base_last_val = cur
         except Exception:
@@ -365,6 +370,10 @@ class DesignConditionInputViewer(QWidget):
                 self._check_multi_conditions()
             except Exception as e:
                 print(f"[多工况] 初始化检查失败: {e}")
+
+        from modules.condition_input.design_value_sync import DesignValueMonitor
+        from modules.condition_input.funcs.funcs_cdt_input import db_config_2
+        self._design_value_monitor = DesignValueMonitor(self, db_config_2)
 
     # 1014lxy
     def mark_as_modified(self, item=None):  # item参数设为可选
@@ -567,6 +576,9 @@ class DesignConditionInputViewer(QWidget):
 
         # ✅ 成功导入时不弹窗，用 print 或 QLabel 替代
         data = result["数据"]
+        if self.design_data_source == "设计活动库":
+            from modules.condition_input.design_value_sync import loaded
+            loaded(self, data["设计数据"]["rows"])
         print("✅ 成功导入产品设计活动数据")  # 或界面提示也可
 
         self.fill_table_widget(
@@ -819,6 +831,12 @@ class DesignConditionInputViewer(QWidget):
         if index_header in clean_headers:
             clean_headers.remove(index_header)
 
+        # 需求改动：把「参数单位」列挪到最右端（数值列之后），显示名改为「单位」。
+        # 注意：UserRole 仍存真实字段名「参数单位」，所有按字段名匹配的逻辑不受影响。
+        if "参数单位" in clean_headers:
+            clean_headers.remove("参数单位")
+            clean_headers.append("参数单位")
+
         extra_col = 1 if index_header else 0
         table_widget.clear()
         table_widget.setColumnCount(len(clean_headers) + extra_col)
@@ -828,7 +846,10 @@ class DesignConditionInputViewer(QWidget):
 
         for col_index, header_text in enumerate(header_labels):
             display_text = "序号" if index_header and col_index == 0 else header_text
-            
+            # 需求改动：表头显示名「参数单位」→「单位」（UserRole 仍存「参数单位」）
+            if display_text == "参数单位":
+                display_text = "单位"
+
             # --- 新增容器专属显示优化 ---
             if hasattr(self, 'product_type') and self.product_type in ["容器", "立式容器", "卧式容器"]:
                 if display_text == "壳程数值":
@@ -915,7 +936,7 @@ class DesignConditionInputViewer(QWidget):
     # 1111新修改-2金属温度单元格不可编辑
     def _apply_special_readonly_for_nen_bem(self):
         """
-        针对NEN和AEM、BEM产品，将设计数据表中的特定单元格设为只读：
+        针对NEN和AEM、AEL、BEM产品，将设计数据表中的特定单元格设为只读：
         - "沿长度平均的换热管金属温度*" 的壳程数值列（第3列）
         - "沿长度平均的壳程圆筒金属温度*" 的管程数值列（第4列）
 
@@ -928,30 +949,36 @@ class DesignConditionInputViewer(QWidget):
         from main import get_product_form_from_db
         product_form = get_product_form_from_db(self.product_id)
 
-        # 只对NEN\AEM和BEM产品应用
-        if product_form not in ['NEN', 'AEM', 'BEM', 'NEN(H)']:
+        # 只对NEN\AEM、AEL和BEM产品应用
+        if product_form not in ['NEN', 'AEM', 'AEL', 'BEM', 'NEN(H)']:
             return
 
-        print(f"[DEBUG] 正在为NEN/NEN(H)/AEM/BEM产品设置特殊只读单元格")
+        print(f"[DEBUG] 正在为NEN/NEN(H)/AEM/AEL/BEM产品设置特殊只读单元格")
 
         # 遍历设计数据表的所有行
+        # 列号按字段名定位（单位列已挪到最右，壳程/管程列号前移，硬编码会错位）
+        from modules.condition_input.funcs.funcs_cdt_input import get_header_column_map
+        _hm = get_header_column_map(self.tableWidget_design_data)
+        _name_col = _hm.get("参数名称", 1)
+        _shell_col = _hm.get("壳程数值", 3)
+        _tube_col = _hm.get("管程数值", 4)
         for row in range(self.tableWidget_design_data.rowCount()):
             # 获取参数名称（第1列，第0列是序号）
-            param_item = self.tableWidget_design_data.item(row, 1)
+            param_item = self.tableWidget_design_data.item(row, _name_col)
             if not param_item:
                 continue
             param_name = param_name_from_item(param_item)
 
-            # "沿长度平均的换热管金属温度*" 的壳程数值列（第3列）设为只读
+            # "沿长度平均的换热管金属温度*" 的壳程数值列设为只读
             if param_name == "沿长度平均的换热管金属温度*":
-                shell_item = self.tableWidget_design_data.item(row, 3)
+                shell_item = self.tableWidget_design_data.item(row, _shell_col)
                 if shell_item:
                     shell_item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
                     print(f"[DEBUG] 已设置'{param_name}'的壳程数值为只读")
 
-            # "沿长度平均的壳程圆筒金属温度*" 的管程数值列（第4列）设为只读
+            # "沿长度平均的壳程圆筒金属温度*" 的管程数值列设为只读
             elif param_name == "沿长度平均的壳程圆筒金属温度*":
-                tube_item = self.tableWidget_design_data.item(row, 4)
+                tube_item = self.tableWidget_design_data.item(row, _tube_col)
                 if tube_item:
                     tube_item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
                     print(f"[DEBUG] 已设置'{param_name}'的管程数值为只读")
@@ -975,12 +1002,25 @@ class DesignConditionInputViewer(QWidget):
 
     # 1206新修改-外径、外径系列、是否已外径为基准、公称直径联动
     def _set_row_editable(self, table, row: int, editable: bool):
-        """切换整行可编辑性；缓存原始 flags 于 UserRole+10，恢复时按缓存。"""
+        """切换整行可编辑性；缓存原始 flags 于 UserRole+10，恢复时按缓存。
+
+        单位列、序号列、参数名称列始终不可编辑（需求改动：单位列挪到最右后仍须保持只读）。
+        """
         if table is None or row < 0:
             return
         try:
+            # 定位「单位」列（字段名「参数单位」），跳过它不参与可编辑切换
+            unit_col = None
+            try:
+                from modules.condition_input.funcs.funcs_cdt_input import get_header_column_map
+                unit_col = get_header_column_map(table).get("参数单位")
+            except Exception:
+                unit_col = None
             cols = table.columnCount()
             for c in range(cols):
+                # 单位列始终只读，跳过
+                if c == unit_col:
+                    continue
                 it = table.item(row, c)
                 if not it:
                     continue
@@ -1018,8 +1058,10 @@ class DesignConditionInputViewer(QWidget):
         row_diameter = self._find_row_by_param_name(table, "外径")
         if base_row < 0:
             return
-        # 读取数值列（索引3）
-        val_item = table.item(base_row, 3)
+        # 读取数值列（按字段名定位：通用数据表数值字段名为「数值」，单位列挪到最右后不再固定为 3）
+        from modules.condition_input.funcs.funcs_cdt_input import _general_name_value_cols as _gnvc
+        _g_val_col = _gnvc(table)[1]
+        val_item = table.item(base_row, _g_val_col)
         val = val_item.text().strip() if val_item and val_item.text() else ""
         need_hide = (val == "否")
 
@@ -1053,10 +1095,10 @@ class DesignConditionInputViewer(QWidget):
         # 处理"外径系列"
         if row_series >= 0:
             try:
-                v_item = table.item(row_series, 3)
+                v_item = table.item(row_series, _g_val_col)
                 if v_item is None:
                     v_item = QTableWidgetItem()
-                    table.setItem(row_series, 3, v_item)
+                    table.setItem(row_series, _g_val_col, v_item)
             except Exception:
                 v_item = None
 
@@ -1080,7 +1122,7 @@ class DesignConditionInputViewer(QWidget):
                     try:
                         if v_item is None:
                             v_item = QTableWidgetItem()
-                            table.setItem(row_series, 3, v_item)
+                            table.setItem(row_series, _g_val_col, v_item)
                         v_item.setText("/")
                     finally:
                         table.blockSignals(bs)
@@ -1118,7 +1160,7 @@ class DesignConditionInputViewer(QWidget):
                         #    都按当前配置库中的外径系列给一个默认值
                         try:
                             from modules.condition_input.funcs.funcs_cdt_input import _determine_diameter_series
-                            target_series = _determine_diameter_series()
+                            target_series = _determine_diameter_series(self.product_id)
                         except Exception as e:
                             print(f"[设置外径系列默认值失败] {e}")
                             target_series = None
@@ -1129,7 +1171,7 @@ class DesignConditionInputViewer(QWidget):
                             try:
                                 if v_item is None:
                                     v_item = QTableWidgetItem()
-                                    table.setItem(row_series, 3, v_item)
+                                    table.setItem(row_series, _g_val_col, v_item)
                                 v_item.setText(target_series)
                             finally:
                                 table.blockSignals(bs)
@@ -1140,10 +1182,10 @@ class DesignConditionInputViewer(QWidget):
             self._set_row_editable(table, row_diameter, not need_hide)
             if need_hide:
                 try:
-                    v_item = table.item(row_diameter, 3)
+                    v_item = table.item(row_diameter, _g_val_col)
                     if v_item is None:
                         v_item = QTableWidgetItem()
-                        table.setItem(row_diameter, 3, v_item)
+                        table.setItem(row_diameter, _g_val_col, v_item)
                     bs = table.blockSignals(True)
                     try:
                         v_item.setText("/")
@@ -1181,11 +1223,13 @@ class DesignConditionInputViewer(QWidget):
         if table is None or item is None:
             return
         try:
-            # 仅关注基准开关行的“数值列”(索引3)
-            if item.column() != 3:
+            # 仅关注基准开关行的"数值列"（需求改动：单位列挪到最右后，数值列由 3 前移为 2，按字段名定位）
+            from modules.condition_input.funcs.funcs_cdt_input import _general_name_value_cols as _gnvc
+            _g_name_col, _g_val_col = _gnvc(table)
+            if item.column() != _g_val_col:
                 return
-            param_item = table.item(item.row(), 1)
-            if param_item and param_item.text().strip() == "是否以外径为基准*":
+            param_item = table.item(item.row(), _g_name_col)
+            if param_item and param_name_from_item(param_item) == "是否以外径为基准*":
                 # 读取当前值，与上次缓存比较，避免“仅点击/重复提交相同值”造成的误触发
                 cur_val = item.text().strip() if item and item.text() else ""
                 last_val = getattr(self, "_outer_base_last_val", None)
@@ -2077,23 +2121,29 @@ class DesignConditionInputViewer(QWidget):
             return None
         
         try:
+            # 列号按字段名定位（单位列挪到最右后，壳程/管程列号前移）
+            from modules.condition_input.funcs.funcs_cdt_input import get_header_column_map as _gcm
+            _hm = _gcm(self.tableWidget_design_data)
+            _name_col = _hm.get("参数名称", 1)
+            _shell_col = _hm.get("壳程数值", 3)
+            _tube_col = _hm.get("管程数值", 4)
             for row in range(self.tableWidget_design_data.rowCount()):
-                param_item = self.tableWidget_design_data.item(row, 1)
+                param_item = self.tableWidget_design_data.item(row, _name_col)
                 if not param_item:
                     continue
                 param_name = param_item.text().strip()
                 if param_name.startswith("公称直径"):
                     shell_val = None
                     tube_val = None
-                    
-                    shell_item = self.tableWidget_design_data.item(row, 3)
+
+                    shell_item = self.tableWidget_design_data.item(row, _shell_col)
                     if shell_item and shell_item.text().strip():
                         try:
                             shell_val = float(shell_item.text().strip())
                         except ValueError:
                             pass
-                            
-                    tube_item = self.tableWidget_design_data.item(row, 4)
+
+                    tube_item = self.tableWidget_design_data.item(row, _tube_col)
                     if tube_item and tube_item.text().strip():
                         try:
                             tube_val = float(tube_item.text().strip())

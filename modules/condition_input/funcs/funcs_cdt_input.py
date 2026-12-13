@@ -139,16 +139,21 @@ def _choose_dn_with_prompt(viewer: QWidget):
     if table is None:
         return None
     target_row = None
+    # 列号按字段名定位（单位列挪到最右后，壳程/管程列号前移）
+    _hm = get_header_column_map(table)
+    _name_col = _hm.get("参数名称", 1)
+    _shell_col = _hm.get("壳程数值", 3)
+    _tube_col = _hm.get("管程数值", 4)
     for r in range(table.rowCount()):
-        it = table.item(r, 1)
+        it = table.item(r, _name_col)
         if it and it.text().strip() == "公称直径*":
             target_row = r
             break
     if target_row is None:
         return None
 
-    shell_text = table.item(target_row, 3).text().strip() if table.item(target_row, 3) else ""
-    tube_text = table.item(target_row, 4).text().strip() if table.item(target_row, 4) else ""
+    shell_text = table.item(target_row, _shell_col).text().strip() if table.item(target_row, _shell_col) else ""
+    tube_text = table.item(target_row, _tube_col).text().strip() if table.item(target_row, _tube_col) else ""
     shell_dn = _parse_int_safe(shell_text) if shell_text else None
     tube_dn = _parse_int_safe(tube_text) if tube_text else None
 
@@ -270,15 +275,20 @@ def _get_dn_from_design(viewer: QWidget):
     if table is None:
         return None
     target_row = None
+    # 列号按字段名定位（单位列挪到最右后，壳程/管程列号前移）
+    _hm = get_header_column_map(table)
+    _name_col = _hm.get("参数名称", 1)
+    _shell_col = _hm.get("壳程数值", 3)
+    _tube_col = _hm.get("管程数值", 4)
     for r in range(table.rowCount()):
-        it = table.item(r, 1)
+        it = table.item(r, _name_col)
         if it and it.text().strip() == "公称直径*":
             target_row = r
             break
     if target_row is None:
         return None
-    shell_text = table.item(target_row, 3).text().strip() if table.item(target_row, 3) else ""
-    tube_text = table.item(target_row, 4).text().strip() if table.item(target_row, 4) else ""
+    shell_text = table.item(target_row, _shell_col).text().strip() if table.item(target_row, _shell_col) else ""
+    tube_text = table.item(target_row, _tube_col).text().strip() if table.item(target_row, _tube_col) else ""
     shell_dn = _parse_int_safe(shell_text) if shell_text else None
     tube_dn = _parse_int_safe(tube_text) if tube_text else None
     if shell_dn is not None and tube_dn is not None:
@@ -291,38 +301,29 @@ def _get_dn_from_design(viewer: QWidget):
 
 # 0221新修改-配置库-外径系列-外径
 # === 新增：从user_config读取配置的函数 ===
-def _get_user_config_value(config_id: str):
-    """
-    从user_config表读取配置值
-    :param config_id: 配置ID，如 "2.2.11.1"
-    :return: 配置值（字符串），失败返回None
-    """
+def _get_user_config_value(config_id: str, product_id=None):
+    from modules.yudingyi.product_config import get_config_value
+
     try:
-        conn = get_connection(**db_config_config)
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute("SELECT value FROM user_config WHERE id = %s", (config_id,))
-                result = cursor.fetchone()
-                if result:
-                    return result.get('value') if isinstance(result, dict) else result[0] if result else None
-                return None
-        finally:
-            conn.close()
-    except Exception as e:
-        print(f"[读取user_config失败] id={config_id}, 错误: {e}")
+        return get_config_value(config_id, product_id)
+    except Exception as exc:
+        print(f"[读取预定义失败] id={config_id}, 错误: {exc}")
         return None
 
 
 # 0221新修改-配置库-外径系列-外径
 # === 新增：判断外径系列（根据2.2.11.2和2.2.11.3） ===
-def _determine_diameter_series():
+def _determine_diameter_series(product_id=None):
     """
     根据user_config判断外径系列
     :return: "英制系列" 或 "公制系列"，失败返回None
     """
     try:
-        val_2_2_11_2 = _get_user_config_value("2.2.11.2")
-        val_2_2_11_3 = _get_user_config_value("2.2.11.3")
+        from modules.yudingyi.product_config import get_config_values
+
+        values = get_config_values(("2.2.11.2", "2.2.11.3"), product_id)
+        val_2_2_11_2 = values.get("2.2.11.2")
+        val_2_2_11_3 = values.get("2.2.11.3")
 
         if val_2_2_11_2 is None or val_2_2_11_3 is None:
             return None
@@ -359,13 +360,13 @@ def _determine_diameter_series():
 # 0221新修改-配置库-外径系列-外径
 # 0506新修改-配置库-外径系列-外径
 # === 新增：读取外径计算公式 ===
-def _get_outer_diameter_formula():
+def _get_outer_diameter_formula(product_id=None):
     """
     从user_config的2.2.11.4读取外径计算公式，只提取"外径值="后的公式部分
     :return: 计算公式（字符串），失败返回None
     """
     try:
-        value = _get_user_config_value("2.2.11.4")
+        value = _get_user_config_value("2.2.11.4", product_id)
         if not value:
             return None
 
@@ -433,7 +434,7 @@ def _calculate_outer_diameter_by_formula(dn: int, formula: str):
 
 # 0221新修改-配置库-外径系列-外径
 # === 新增：解析映射表并查找外径值 ===
-def _get_outer_diameter_from_mapping(dn: int, series: str):
+def _get_outer_diameter_from_mapping(dn: int, series: str, product_id=None):
     """
     从user_config的2.2.11.1映射表中查找外径值
     :param dn: 公称直径（整数）
@@ -441,7 +442,7 @@ def _get_outer_diameter_from_mapping(dn: int, series: str):
     :return: 外径值（字符串），不存在返回None
     """
     try:
-        mapping_data = _get_user_config_value("2.2.11.1")
+        mapping_data = _get_user_config_value("2.2.11.1", product_id)
         if not mapping_data:
             return None
 
@@ -534,9 +535,9 @@ def _load_container_od_mapping_cache() -> dict:
     return mapping
 
 
-def _get_formula_from_user_config(config_id: str):
+def _get_formula_from_user_config(config_id: str, product_id=None):
     try:
-        value = _get_user_config_value(config_id)
+        value = _get_user_config_value(config_id, product_id)
         if not value:
             return None
         value_str = str(value).strip()
@@ -551,8 +552,8 @@ def _get_formula_from_user_config(config_id: str):
         return None
 
 
-def _get_container_outer_diameter_formula():
-    return _get_formula_from_user_config(CONTAINER_OD_FORMULA_CONFIG_ID) or CONTAINER_OD_FORMULA_FALLBACK
+def _get_container_outer_diameter_formula(product_id=None):
+    return _get_formula_from_user_config(CONTAINER_OD_FORMULA_CONFIG_ID, product_id) or CONTAINER_OD_FORMULA_FALLBACK
 
 
 def _format_container_od_value(val) -> str:
@@ -658,12 +659,12 @@ def _container_outer_value_matches_table(dn: int, series: str, outer_val: str) -
     return _container_outer_values_equal(outer_val, expected)
 
 
-def _get_container_recommended_outer_diameter(dn: int, series: str) -> str:
+def _get_container_recommended_outer_diameter(dn: int, series: str, product_id=None) -> str:
     lookup_series = series if series in ("美标系列", "欧标系列") else CONTAINER_OD_SERIES_DEFAULT
     mapped = _get_container_outer_diameter_from_mapping(dn, lookup_series)
     if mapped:
         return _format_container_od_value(mapped)
-    formula = _get_container_outer_diameter_formula()
+    formula = _get_container_outer_diameter_formula(product_id)
     if formula:
         calc = _calculate_outer_diameter_by_formula(dn, formula)
         if calc is not None:
@@ -688,7 +689,7 @@ def _sync_container_outer_series_on_manual_od(viewer):
         if not _container_outer_value_matches_table(dn, series, outer_str):
             _set_container_design_shell_value(viewer, "外径系列*", "-")
     else:
-        recommended = _get_container_recommended_outer_diameter(dn, series)
+        recommended = _get_container_recommended_outer_diameter(dn, series, getattr(viewer, "product_id", None))
         if recommended and not _container_outer_values_equal(outer_str, recommended):
             _set_container_design_shell_value(viewer, "外径系列*", "-")
 
@@ -736,7 +737,7 @@ def autofill_container_outer_diameter(viewer: QWidget):
             setattr(viewer, "_container_outer_last_pair", (dn, effective_series))
             return
 
-        formula = _get_container_outer_diameter_formula()
+        formula = _get_container_outer_diameter_formula(getattr(viewer, "product_id", None))
         if not formula:
             return
         calc = _calculate_outer_diameter_by_formula(dn, formula)
@@ -790,10 +791,11 @@ def _get_series_from_general(viewer: QWidget):
     table = getattr(viewer, "tableWidget_general_data", None)
     if table is None:
         return None
+    _name_col, _val_col = _general_name_value_cols(table)
     for r in range(table.rowCount()):
-        it = table.item(r, 1)
+        it = table.item(r, _name_col)
         if it and it.text().strip() == "外径系列":
-            v_item = table.item(r, 3)
+            v_item = table.item(r, _val_col)
             return v_item.text().strip() if v_item else ""
     return None
 
@@ -804,10 +806,11 @@ def _is_outer_by_diameter_enabled(viewer: QWidget) -> bool:
     table = getattr(viewer, "tableWidget_general_data", None)
     if table is None:
         return False
+    _name_col, _val_col = _general_name_value_cols(table)
     for r in range(table.rowCount()):
-        it = table.item(r, 1)
+        it = table.item(r, _name_col)
         if it and it.text().strip() == "是否以外径为基准*":
-            v_item = table.item(r, 3)
+            v_item = table.item(r, _val_col)
             val = v_item.text().strip() if v_item else ""
             return val == "是"
     return False
@@ -819,18 +822,19 @@ def _set_general_outer_diameter(viewer: QWidget, text_val: str):
     table = getattr(viewer, "tableWidget_general_data", None)
     if table is None:
         return
+    _name_col, _val_col = _general_name_value_cols(table)
     target_row = None
     for r in range(table.rowCount()):
-        it = table.item(r, 1)
+        it = table.item(r, _name_col)
         if it and it.text().strip() == "外径":
             target_row = r
             break
     if target_row is None:
         return
-    item = table.item(target_row, 3)
+    item = table.item(target_row, _val_col)
     if item is None:
         item = QTableWidgetItem()
-        table.setItem(target_row, 3, item)
+        table.setItem(target_row, _val_col, item)
     old_val = item.text()
     if old_val == text_val:
         return
@@ -842,7 +846,7 @@ def _set_general_outer_diameter(viewer: QWidget, text_val: str):
     undo_stack = getattr(viewer, "undo_stack", None)
     if undo_stack is not None:
         try:
-            undo_stack.push(CellEditCommand(table, target_row, 3, old_val, text_val))
+            undo_stack.push(CellEditCommand(table, target_row, _val_col, old_val, text_val))
         except Exception:
             pass
 
@@ -854,18 +858,19 @@ def _set_general_outer_diameter_series(viewer: QWidget, series: str):
     table = getattr(viewer, "tableWidget_general_data", None)
     if table is None:
         return
+    _name_col, _val_col = _general_name_value_cols(table)
     target_row = None
     for r in range(table.rowCount()):
-        it = table.item(r, 1)
+        it = table.item(r, _name_col)
         if it and it.text().strip() == "外径系列":
             target_row = r
             break
     if target_row is None:
         return
-    item = table.item(target_row, 3)
+    item = table.item(target_row, _val_col)
     if item is None:
         item = QTableWidgetItem()
-        table.setItem(target_row, 3, item)
+        table.setItem(target_row, _val_col, item)
     old_val = item.text()
     if old_val == series:
         return
@@ -903,6 +908,7 @@ def autofill_outer_diameter(viewer: QWidget):
         return
     setattr(viewer, "_outer_autofill_lock", True)
     try:
+        product_id = getattr(viewer, "product_id", None)
         dn = _choose_dn_with_prompt(viewer)
 
         # 若DN缺失，直接写入"—"
@@ -920,7 +926,7 @@ def autofill_outer_diameter(viewer: QWidget):
 
         # ② 若当前没有外径系列，再从user_config读取默认系列
         if not series_ui:
-            series_from_cfg = _determine_diameter_series()
+            series_from_cfg = _determine_diameter_series(product_id)
             if series_from_cfg:
                 _set_general_outer_diameter_series(viewer, series_from_cfg)
                 series_ui = series_from_cfg
@@ -935,7 +941,7 @@ def autofill_outer_diameter(viewer: QWidget):
 
         # 查映射表用的系列：界面为「-」时用配置库默认系列尝试（否则 DN 回到表内时无法命中）
         if series_ui == "-":
-            lookup_series = _determine_diameter_series() or "公制系列"
+            lookup_series = _determine_diameter_series(product_id) or "公制系列"
         else:
             lookup_series = series_ui
 
@@ -946,7 +952,7 @@ def autofill_outer_diameter(viewer: QWidget):
             return
 
         # === 步骤2：从映射表查找外径值 ===
-        outer_d_from_mapping = _get_outer_diameter_from_mapping(dn, lookup_series)
+        outer_d_from_mapping = _get_outer_diameter_from_mapping(dn, lookup_series, product_id)
 
         if outer_d_from_mapping:
             # 映射表中存在，直接使用映射值
@@ -970,7 +976,7 @@ def autofill_outer_diameter(viewer: QWidget):
             # - 允许用户通过下拉框修改外径系列为"英制系列"或"公制系列"
 
             # 从数据库读取计算公式
-            formula = _get_outer_diameter_formula()
+            formula = _get_outer_diameter_formula(product_id)
             if formula:
                 # 使用数据库中的公式计算
                 calculated_value = _calculate_outer_diameter_by_formula(dn, formula)
@@ -1135,6 +1141,8 @@ def _write_row_from_list(table_widget, row, values, header_userroles=None):
         
         header_item = table_widget.horizontalHeaderItem(c)
         header_text = header_item.text() if header_item else ""
+        # 真实字段名（UserRole 优先）：单位列显示名已改为「单位」，但字段名仍是「参数单位」
+        field_name = resolve_header_field_name(table_widget, c)
         
         if c == 0 and header_text == "序号":
             item.setData(Qt.UserRole, val)
@@ -1155,7 +1163,8 @@ def _write_row_from_list(table_widget, row, values, header_userroles=None):
         elif header_text in ("规范/标准名称", "用途", "细类"):
             item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
             item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter if header_text == "规范/标准名称" else Qt.AlignCenter)
-        elif header_text in ("参数单位",):
+        elif field_name in ("参数单位",):
+            # 单位列：按字段名识别（显示名已改为「单位」），不可编辑，居中
             item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
             item.setTextAlignment(Qt.AlignCenter)
         else:
@@ -2220,10 +2229,14 @@ def shrink_unit_column(table_widget, width: int = 300):
 CONDITION_TABLE_WIDTH_RATIO = 0.70
 # 兼容旧常量名
 DESIGN_DATA_TABLE_WIDTH_RATIO = CONDITION_TABLE_WIDTH_RATIO
-DESIGN_DATA_COL_RATIOS_HX = (0.10, 0.30, 0.12, 0.24, 0.24)
-DESIGN_DATA_COL_RATIOS_CONTAINER = (0.10, 0.30, 0.15, 0.45)
+# 需求改动：「单位」列挪到最右端并缩窄（0.08），腾出的宽度加到参数名称/数值列
+# 换热器设计数据列序：序号、参数名称、壳程数值、管程数值、单位
+DESIGN_DATA_COL_RATIOS_HX = (0.10, 0.32, 0.25, 0.25, 0.08)
+# 容器设计数据可见列序：序号、参数名称、数值、单位（管程列隐藏）
+DESIGN_DATA_COL_RATIOS_CONTAINER = (0.10, 0.32, 0.50, 0.08)
 PRODUCT_STD_COL_RATIOS = (0.10, 0.30, 0.60)
-GENERAL_DATA_COL_RATIOS = (0.10, 0.30, 0.15, 0.45)
+# 通用数据列序：序号、参数名称、参数值、单位
+GENERAL_DATA_COL_RATIOS = (0.10, 0.32, 0.50, 0.08)
 TRAIL_DATA_COL_RATIOS_5 = (0.20, 0.20, 0.20, 0.20, 0.20)
 TRAIL_DATA_COL_RATIOS_8 = (0.20, 0.20, 0.10, 0.10, 0.10, 0.10, 0.10, 0.10)
 # 用途 / 细类 / 油漆类别 / 颜色 / 干膜厚度 / 涂漆面积 / 备注
@@ -2579,6 +2592,41 @@ def get_header_column_map(table_widget):
     return mapping
 
 
+def _design_name_shell_tube_cols(table_widget):
+    """设计数据表列号（按字段名定位）。
+
+    「单位」列已挪到最右端（需求改动），壳程/管程列号由 3/4 前移为 2/3，
+    所有按列号硬编码访问设计数据表的地方一律改用本函数，避免错位。
+    返回 (name_col, shell_col, tube_col)。
+    """
+    hm = get_header_column_map(table_widget)
+    return (
+        hm.get("参数名称", 1),
+        hm.get("壳程数值", 3),
+        hm.get("管程数值", 4),
+    )
+
+
+def _general_name_value_cols(table_widget):
+    """通用数据表列号（按字段名定位）。
+
+    「单位」列挪到最右后，数值列由 3 前移为 2。
+    通用数据表的数值字段在数据库中名为「数值」（非「参数值」），
+    而「参数值」是元件附加参数表的字段名，二者不可混用。
+    返回 (name_col, value_col)。
+    """
+    hm = get_header_column_map(table_widget)
+    return (
+        hm.get("参数名称", 1),
+        hm.get("数值", hm.get("参数值", 3)),
+    )
+
+
+def _design_unit_col(table_widget):
+    """设计数据表「参数单位」列号（按字段名定位；挪到最右后为 4）。"""
+    return get_header_column_map(table_widget).get("参数单位", 2)
+
+
 # 容器 Excel「设计数据」右侧并排区（打印版式）与多工况参数
 CONTAINER_DESIGN_RIGHT_PARAMS = [
     "设计压力*",
@@ -2754,12 +2802,17 @@ def save_data_to_database(data, product_id, table_name, table_widget, is_from_de
 
                 if is_from_design_lib:
                     # UPDATE 操作
+                    lookup_field = param_id_field if table_name == "产品设计活动表_设计数据表" and viewer is not None else name_column
+                    lookup_value = row.get(param_id_field) if lookup_field == param_id_field else param_name
                     cursor.execute(
-                        f"SELECT * FROM {table_name} WHERE 产品ID = %s AND `{name_column}` = %s",
-                        (product_id, param_name)
+                        f"SELECT * FROM {table_name} WHERE 产品ID = %s AND `{lookup_field}` = %s FOR UPDATE",
+                        (product_id, lookup_value)
                     )
                     existing = cursor.fetchone()
                     if existing:
+                        if table_name == "产品设计活动表_设计数据表" and viewer is not None:
+                            from modules.condition_input.design_value_sync import check_locked_row
+                            check_locked_row(viewer, existing)
                         update_values = {}
                         for key in header_columns:
                             new_val = row.get(key, "")
@@ -2769,8 +2822,8 @@ def save_data_to_database(data, product_id, table_name, table_widget, is_from_de
                         if update_values:
                             update_values[change_status_column] = change_detected
                             update_set = ', '.join([f"`{k}` = %s" for k in update_values])
-                            sql = f"UPDATE {table_name} SET {update_set} WHERE 产品ID = %s AND `{name_column}` = %s"
-                            cursor.execute(sql, tuple(update_values.values()) + (product_id, param_name))
+                            sql = f"UPDATE {table_name} SET {update_set} WHERE 产品ID = %s AND `{lookup_field}` = %s"
+                            cursor.execute(sql, tuple(update_values.values()) + (product_id, lookup_value))
                 else:
                     # INSERT 操作
                     insert_row = {}
@@ -3128,6 +3181,7 @@ def sync_corrosion_to_guankou_param(product_id, guankou_codes, category_label=No
     """
     将条件输入（设计数据表）的腐蚀裕量同步到管口参数：
     - case1: 当管程/壳程腐蚀裕量数值相同 → 用该值填写管口3列默认值
+      （容器仅有壳程/数值列，视为单一腐蚀裕量，直接走 case1）
     - case2: 如果管口号都属于管程或壳程 → 用对应的腐蚀裕量值填写
     - case3: 以上两种情况都不满足时 → 不填，保持为空
     """
@@ -3136,13 +3190,36 @@ def sync_corrosion_to_guankou_param(product_id, guankou_codes, category_label=No
     ca_map = get_design_params_by_product_id(product_id)
     tube_ca = ca_map.get("腐蚀裕量*", {}).get("管程数值", "")
     shell_ca = ca_map.get("腐蚀裕量*", {}).get("壳程数值", "")
+    tube_ca_s = "" if tube_ca is None else str(tube_ca).strip()
+    shell_ca_s = "" if shell_ca is None else str(shell_ca).strip()
+
+    # 容器设计数据只有「数值」列（库字段=壳程数值），无管程列 → 按单一腐蚀裕量处理
+    product_type = ""
+    try:
+        product_type = get_product_type_from_db(product_id) or ""
+    except Exception as e:
+        print(f"[警告] 查询产品类型失败，按换热器双列逻辑处理: {e}")
+    is_container = "容器" in product_type
 
     # 如果没有腐蚀裕量则跳过
-    if not tube_ca and not shell_ca:
+    if is_container:
+        if not shell_ca_s:
+            print("[跳过] 容器条件输入没有腐蚀裕量(壳程/数值列)")
+            return
+    elif not tube_ca_s and not shell_ca_s:
         print("[跳过] 条件输入没有腐蚀裕量")
         return
 
-    print(f"[调试] tube_ca={tube_ca} ({type(tube_ca)}), shell_ca={shell_ca} ({type(shell_ca)})")
+    print(
+        f"[调试] tube_ca={tube_ca_s!r}, shell_ca={shell_ca_s!r}, "
+        f"product_type={product_type!r}, is_container={is_container}"
+    )
+
+    # 容器单列 或 管壳相同 → case1 统一值，不再按管口所属分支
+    case1_same = bool(tube_ca_s and shell_ca_s and tube_ca_s == shell_ca_s)
+    case1_container = bool(is_container and shell_ca_s)
+    is_case1 = case1_same or case1_container
+    case1_val = shell_ca_s if case1_container else (tube_ca_s if case1_same else "")
 
     # 额外新增：把每个【管口代号】的接管腐蚀裕量单独写入 产品设计活动表_管口类别表
     # - 不改变原有“接管腐蚀裕量(管口附加参数表)”的显示/写入逻辑
@@ -3191,19 +3268,18 @@ def sync_corrosion_to_guankou_param(product_id, guankou_codes, category_label=No
 
         if target_codes:
             code_to_value = {}
-            # 若管壳相同：不必区分所属，直接同值写入每个管口
-            if tube_ca and shell_ca and str(tube_ca) == str(shell_ca):
+            # case1（含容器单列）：不必区分所属，直接同值写入每个管口
+            if is_case1:
                 for code in target_codes:
-                    code_to_value[code] = str(tube_ca)
+                    code_to_value[code] = str(case1_val)
             else:
                 # 管壳不同：按管口所属写入对应值（取不到所属则留空）
                 for code in target_codes:
                     a = query_guankou_affiliation(product_id, code)
                     if a == "管程":
-                        code_to_value[code] = str(tube_ca) if tube_ca is not None and str(tube_ca).strip() != "" else ""
+                        code_to_value[code] = tube_ca_s
                     elif a == "壳程":
-                        code_to_value[code] = str(shell_ca) if shell_ca is not None and str(
-                            shell_ca).strip() != "" else ""
+                        code_to_value[code] = shell_ca_s
                     else:
                         code_to_value[code] = ""
 
@@ -3217,10 +3293,13 @@ def sync_corrosion_to_guankou_param(product_id, guankou_codes, category_label=No
         # 兼容：字段未加/库异常时，不影响主流程
         print(f"[警告] 同步到管口类别表.接管腐蚀裕量失败: {e}")
 
-    # === case1: 管壳程腐蚀裕量相同 ===
-    if tube_ca and shell_ca and str(tube_ca) == str(shell_ca):
-        update_guankou_param_flex_db(product_id, "接管腐蚀裕量", str(tube_ca), tab_name=category_label)
-        print(f"[case1] 管壳程腐蚀裕量相同，写入默认值 {tube_ca}")
+    # === case1: 管壳程腐蚀裕量相同，或容器仅壳程/数值列 ===
+    if is_case1:
+        update_guankou_param_flex_db(product_id, "接管腐蚀裕量", str(case1_val), tab_name=category_label)
+        if case1_container:
+            print(f"[case1] 容器仅壳程/数值列，写入默认值 {case1_val}")
+        else:
+            print(f"[case1] 管壳程腐蚀裕量相同，写入默认值 {case1_val}")
         return
 
     # === case2: 管壳程腐蚀裕量不同 ===
@@ -3230,18 +3309,18 @@ def sync_corrosion_to_guankou_param(product_id, guankou_codes, category_label=No
 
         # 如果所有管口号都属于管程
         if all(a == "管程" for a in affiliations if a):
-            if tube_ca:
-                update_guankou_param_flex_db(product_id, "接管腐蚀裕量", str(tube_ca), tab_name=category_label)
-                print(f"[case2] {guankou_codes} 都属于管程，写入 {tube_ca}")
+            if tube_ca_s:
+                update_guankou_param_flex_db(product_id, "接管腐蚀裕量", tube_ca_s, tab_name=category_label)
+                print(f"[case2] {guankou_codes} 都属于管程，写入 {tube_ca_s}")
             else:
                 update_guankou_param_flex_db(product_id, "接管腐蚀裕量", "", tab_name=category_label)
                 print(f"[case2] {guankou_codes} 管程腐蚀裕量为空，留空")
 
         # 如果所有管口号都属于壳程
         elif all(a == "壳程" for a in affiliations if a):
-            if shell_ca:
-                update_guankou_param_flex_db(product_id, "接管腐蚀裕量", str(shell_ca), tab_name=category_label)
-                print(f"[case2] {guankou_codes} 都属于壳程，写入 {shell_ca}")
+            if shell_ca_s:
+                update_guankou_param_flex_db(product_id, "接管腐蚀裕量", shell_ca_s, tab_name=category_label)
+                print(f"[case2] {guankou_codes} 都属于壳程，写入 {shell_ca_s}")
             else:
                 update_guankou_param_flex_db(product_id, "接管腐蚀裕量", "", tab_name=category_label)
                 print(f"[case2] {guankou_codes} 壳程腐蚀裕量为空，留空")
@@ -3555,6 +3634,8 @@ def save_all_tables(viewer, product_id):
     """
     保存所有表格数据（标准、设计、涂漆、无损检测；换热器另含通用数据）至数据库
     """
+    from modules.condition_input.design_value_sync import before_save, saved
+    before_save(viewer, db_config_2)
     try:
         if not product_id:
             show_warning_dialog(viewer, "产品ID无效", "产品ID不能为空")
@@ -3577,7 +3658,8 @@ def save_all_tables(viewer, product_id):
             product_id,
             "产品设计活动表_设计数据表",
             viewer.tableWidget_design_data,
-            is_from_design_lib
+            is_from_design_lib,
+            viewer=viewer
         )
 
         sync_design_params_to_element_params(product_id)
@@ -3626,6 +3708,7 @@ def save_all_tables(viewer, product_id):
             viewer.design_data_source
         )
         viewer.design_data_source = "设计活动库"
+        saved(viewer)
         try:
             invalidate_caches_for_product(product_id)
         except Exception as e:
@@ -3635,8 +3718,8 @@ def save_all_tables(viewer, product_id):
             force_recompute_and_update_pn(product_id)
         except Exception as e:
             print(f"[警告] 条件输入保存后的PN刷新失败: {e}")
-    except Exception as e:
-        show_critical_dialog(viewer, "保存失败", f"保存数据时发生错误：{str(e)}")
+    except Exception:
+        raise  # The caller must not display success or reset its baseline after a failed write.
 
 
 """保存前检查必填项"""
@@ -4113,7 +4196,7 @@ def apply_dn_standard_range_user_prompt(viewer, table, row, col, value: str) -> 
             return True
 
         removable_for_gb151 = {"AEU", "BEU", "AES", "BES", "AKU", "BKU"}
-        non_removable_for_gb151 = {"AEM", "BEM", "NEN", "NEN(H)"}
+        non_removable_for_gb151 = {"AEM", "AEL", "BEM", "NEN", "NEN(H)"}
         gb150_shell_tube = removable_for_gb151 | non_removable_for_gb151
 
         if raw_form in gb150_shell_tube and dn_val < 150:
@@ -4386,6 +4469,11 @@ def fill_table_widget_export(table_widget, headers, rows, index_header=None):
     if index_header in clean_headers:
         clean_headers.remove(index_header)
 
+    # 需求改动：把「参数单位」列挪到最右端，显示名改为「单位」（UserRole 仍存「参数单位」）
+    if "参数单位" in clean_headers:
+        clean_headers.remove("参数单位")
+        clean_headers.append("参数单位")
+
     extra_col = 1 if index_header else 0
     table_widget.clear()
     table_widget.setColumnCount(len(clean_headers) + extra_col)
@@ -4395,6 +4483,8 @@ def fill_table_widget_export(table_widget, headers, rows, index_header=None):
 
     for col_index, header_text in enumerate(header_labels):
         display_text = "序号" if index_header and col_index == 0 else header_text
+        if display_text == "参数单位":
+            display_text = "单位"
         item = QTableWidgetItem(display_text)
         item.setData(Qt.UserRole, header_text)
         item.setTextAlignment(Qt.AlignCenter)
@@ -4604,15 +4694,26 @@ def update_design_data_table_from_excel(excel_path: str, table_widget):
         tube_col = header_map.get("管程数值")
         name_col = header_map.get("参数名称", 1)
 
-        # Excel 中构建映射表（左栏：名称→数值；容器仅第4列有值）
+        # Excel 中构建映射表（左栏：名称→数值；容器仅"数值"列有值）
         # 兼容旧 Excel「介质密度」与新容器「介质密度*」互导
+        # 需求改动：「单位」列挪到数值列之后，Excel 列位置变了，
+        # 改为按表头名定位列（换热器：壳程数值/管程数值；容器：数值）
+        _cols = list(df.columns)
+        _name_idx = _cols.index("参数名称") if "参数名称" in _cols else 1
+        _shell_idx = None
+        for _h in ("壳程数值", "数值"):
+            if _h in _cols:
+                _shell_idx = _cols.index(_h)
+                break
+        _tube_idx = _cols.index("管程数值") if "管程数值" in _cols else None
+
         data_map = {}
         for _, row in df.iterrows():
-            pname = str(row.iloc[1]).strip() if len(row) > 1 else ""
+            pname = str(row.iloc[_name_idx]).strip() if _name_idx is not None and len(row) > _name_idx else ""
             if not pname or pname == "参数名称":
                 continue
-            shell_val = str(row.iloc[3]).strip() if len(row) > 3 else ""
-            tube_val = str(row.iloc[4]).strip() if len(row) > 4 else ""
+            shell_val = str(row.iloc[_shell_idx]).strip() if _shell_idx is not None and len(row) > _shell_idx else ""
+            tube_val = str(row.iloc[_tube_idx]).strip() if _tube_idx is not None and len(row) > _tube_idx else ""
             vals = (shell_val, tube_val)
             data_map[pname] = vals
             if pname == "介质密度":
@@ -4677,26 +4778,37 @@ def update_design_data_table_from_excel(excel_path: str, table_widget):
 def import_multi_conditions_from_excel(excel_path: str, product_id: int, viewer: QWidget):
     """
     导入Excel中的工况2/3小表到数据库，并做校核。
-    - 换热器：工况2 I/J，工况3 K/L，参数名在 G 列，从第3行起
-    - 容器：工况2 H，工况3 I，参数名在 F 列，第3~7行
+    - 换热器：工况2 H/I，工况3 J/K，参数名在 G 列，单位 L，从第3行起
+    - 容器：工况2 G，工况3 H，参数名在 F 列，单位 I，第3~7行
     """
+
+    # 兼容旧产品：多工况导入按新列号定位，旧文件右侧区需先归一化（表头+参数名/单位迁移）
+    try:
+        wb_legacy = load_workbook(excel_path)
+        _normalize_legacy_header_layout(wb_legacy, is_container_viewer(viewer))
+        wb_legacy.save(excel_path)
+    except Exception as e:
+        print(f"[多工况导入] 旧表头归一化跳过: {e}")
 
     df = pd.read_excel(excel_path, sheet_name="设计数据", dtype=str, header=None)
     df.fillna("", inplace=True)
 
     is_container = is_container_viewer(viewer)
+    # 需求确认版：Excel 右侧并排区布局
+    # - 换热器：参数名 G 列(0-based 6)；工况2 H/I(7/8)，工况3 J/K(9/10)，单位 L
+    # - 容器：参数名 F 列(0-based 5)；工况2 G(6)，工况3 H(7)，单位 I
     if is_container:
         gongkuang_cols = {
-            2: (7, None),
-            3: (8, None),
+            2: (6, None),
+            3: (7, None),
         }
         param_name_col = 5
         excel_row_range = range(2, 7)
         param_order = list(CONTAINER_DESIGN_RIGHT_PARAMS)
     else:
         gongkuang_cols = {
-            2: (8, 9),
-            3: (10, 11),
+            2: (7, 8),
+            3: (9, 10),
         }
         param_name_col = 6
         excel_row_range = range(2, len(df))
@@ -4712,7 +4824,8 @@ def import_multi_conditions_from_excel(excel_path: str, product_id: int, viewer:
     def _get_param_unit_from_main_table(param_name: str) -> str:
         """
         从主界面设计数据表读取参数单位，确保多工况导入时同步写入单位字段。
-        主表列约定：0=序号, 1=参数名称, 2=参数单位, 3=壳程数值/数值, 4=管程数值
+        主表列约定（需求改动后）：0=序号, 1=参数名称, 2=壳程数值/数值, 3=管程数值, 4=单位
+        （实际以 get_header_column_map 按字段名定位为准，不依赖硬编码位置）
         """
         try:
             table = getattr(viewer, "tableWidget_design_data", None)
@@ -4734,7 +4847,7 @@ def import_multi_conditions_from_excel(excel_path: str, product_id: int, viewer:
         """
         不硬编码900000，按当前产品动态计算多工况ID起点：
         - normal_max：当前产品常规参数最大ID（排除[工况]）
-        - template_max：模板表最大ID（按产品型式过滤：NEN/AEM/BEM/单腔型/双腔型等额外包含对应型式行；其余仅'all'）
+        - template_max：模板表最大ID（按产品型式过滤：NEN/AEM/AEL/BEM/单腔型/双腔型等额外包含对应型式行；其余仅'all'）
         - multi_max：当前产品已有多工况最大ID（若历史已高位，沿用）
         返回 (base, safe_threshold, legacy_high)。
         """
@@ -4768,7 +4881,7 @@ def import_multi_conditions_from_excel(excel_path: str, product_id: int, viewer:
             r2 = cur.fetchone() or {}
             multi_max = int(r2.get("max_id") or 0)
 
-            if product_form in ("NEN", "AEM", "BEM", "NEN(H)", "单腔型", "双腔型"):
+            if product_form in ("NEN", "AEM", "AEL", "BEM", "NEN(H)", "单腔型", "双腔型"):
                 cur.execute(
                     """
                     SELECT MAX(设计数据参数ID) AS max_id
@@ -4814,7 +4927,8 @@ def import_multi_conditions_from_excel(excel_path: str, product_id: int, viewer:
 
     def _clear_multi_import_table(table: QTableWidget):
         """导入校核前清空临时多工况表，避免默认载入的工况1数据参与联动校验。"""
-        value_cols = [1] if is_container else [1, 2]
+        # 需求改动：多工况表「单位」列挪到最右后，数值列为第0列（容器）/第0、1列（换热器）
+        value_cols = [0] if is_container else [0, 1]
         for r in range(table.rowCount()):
             for c in value_cols:
                 item = QTableWidgetItem("")
@@ -4829,11 +4943,11 @@ def import_multi_conditions_from_excel(excel_path: str, product_id: int, viewer:
                 continue
             kc_item = QTableWidgetItem(kc_val)
             kc_item.setTextAlignment(Qt.AlignCenter)
-            table.setItem(r, 1, kc_item)
+            table.setItem(r, 0, kc_item)
             if not is_container:
                 gc_item = QTableWidgetItem(gc_val)
                 gc_item.setTextAlignment(Qt.AlignCenter)
-                table.setItem(r, 2, gc_item)
+                table.setItem(r, 1, gc_item)
             return r
         return None
 
@@ -4861,9 +4975,9 @@ def import_multi_conditions_from_excel(excel_path: str, product_id: int, viewer:
 
                 # 第二遍：校核并写库
                 for pname_base, kc_val, gc_val, table_row in pending_rows:
-                    validation_pairs = [("壳程数值", (1, kc_val))]
+                    validation_pairs = [("壳程数值", (0, kc_val))]
                     if col_gc is not None:
-                        validation_pairs.append(("管程数值", (2, gc_val)))
+                        validation_pairs.append(("管程数值", (1, gc_val)))
                     for side, (col_idx, val) in validation_pairs:
                         if not val:
                             continue
@@ -4940,16 +5054,25 @@ def update_general_data_table_from_excel(excel_path: str, table_widget, viewer=N
         df = pd.read_excel(excel_path, sheet_name="通用数据", dtype=str)
         df.fillna("", inplace=True)
 
+        # 需求改动：「单位」列挪到最右后，Excel 里参数值列位置由 3 变为 2，
+        # 改为按表头名定位列，避免再依赖固定列号
+        _cols = list(df.columns)
+        _name_idx = _cols.index("参数名称") if "参数名称" in _cols else 1
+        _val_idx = _cols.index("参数值") if "参数值" in _cols else 3
+
         # 构建映射表：参数名称 -> 参数值
         data_map = {
-            str(row[1]).strip(): str(row[3]).strip()
+            str(row[_name_idx]).strip(): str(row[_val_idx]).strip()
             for _, row in df.iterrows()
         }
 
+        # 界面列号按字段名定位（单位列挪到最右后，参数值列由 3 变为 2）
+        _name_col, _val_col = _general_name_value_cols(table_widget)
+
         # 外径系列、外径的导入值在下方按「是否以外径为基准」统一处理后再记录/使用
         for row in range(table_widget.rowCount()):
-            name_item = table_widget.item(row, 1)  # 第1列是参数名称
-            value_item = table_widget.item(row, 3)  # 第3列是参数值
+            name_item = table_widget.item(row, _name_col)  # 参数名称列
+            value_item = table_widget.item(row, _val_col)  # 参数值列
 
             if not name_item or not value_item:
                 continue
@@ -4980,15 +5103,15 @@ def update_general_data_table_from_excel(excel_path: str, table_widget, viewer=N
                 imported_diameter = data_map.get("外径", "").strip()
                 need_tip = (imported_series != "/" or imported_diameter != "/")
                 for r in range(table.rowCount()):
-                    name_item = table.item(r, 1)
+                    name_item = table.item(r, _name_col)
                     if not name_item:
                         continue
                     param_name = name_item.text().strip()
                     if param_name in ("外径系列", "外径"):
-                        val_item = table.item(r, 3)
+                        val_item = table.item(r, _val_col)
                         if val_item is None:
                             val_item = QTableWidgetItem()
-                            table.setItem(r, 3, val_item)
+                            table.setItem(r, _val_col, val_item)
                         val_item.setText("/")
                 # 仅当导入数据中外径系列或外径不全是"/"时再提示
                 if need_tip:
@@ -5013,7 +5136,7 @@ def update_general_data_table_from_excel(excel_path: str, table_widget, viewer=N
                             raise RuntimeError(f"设置导入外径系列失败：{str(e)}")
                     else:
                         # 导入值非法或为空：按配置库判定系列，并提示用户
-                        determined_series = _determine_diameter_series()
+                        determined_series = _determine_diameter_series(getattr(viewer, "product_id", None))
                         if determined_series:
                             try:
                                 _set_general_outer_diameter_series(viewer, determined_series)
@@ -5304,9 +5427,10 @@ def validate_all_tables_after_import(viewer: QWidget):
     # ✅ 通用数据表（容器不适用，跳过校验）
     if not is_container:
         table = viewer.tableWidget_general_data
+        _gname_col, _gval_col = _general_name_value_cols(table)
         for row in range(table.rowCount()):
-            param_item = table.item(row, 1)
-            value_item = table.item(row, 3)
+            param_item = table.item(row, _gname_col)
+            value_item = table.item(row, _gval_col)
             if not param_item or not value_item or not param_item.text() or not value_item.text():
                 continue
             param_name = param_item.text().strip()
@@ -5517,12 +5641,200 @@ def _notify_local_condition_xlsx_missing(viewer: QWidget, detail: str) -> None:
     show_warning_dialog(parent, "保存失败", msg)
 
 
+def _normalize_legacy_header_layout(wb, is_container: bool) -> None:
+    """
+    兼容旧产品本地「条件输入数据表.xlsx」的旧列序表头：
+    需求改动后，单位列从「参数名称之后、数值之前」挪到了「数值之后（最右）」，
+    而旧产品的本地文件表头仍是旧列序。若直接按新列序覆盖数据，会导致表头与数据错位。
+    本函数在写数据前检测主表区表头，若为旧列序则重排为新的「名称/数值/单位」列序。
+    仅改表头单元格文字；数据行随后会被 update_sheet_from_table 按新列序覆盖，无需迁移。
+
+    旧→新：
+      换热器 设计数据 主表区 B~E: 参数名称|参数单位|壳程数值|管程数值 -> 参数名称|壳程数值|管程数值|单位
+      容器   设计数据 主表区 B~D: 参数名称|参数单位|数值        -> 参数名称|数值|单位
+      通用数据        B~D: 参数名称|参数单位|参数值        -> 参数名称|参数值|单位
+    """
+    def _header_text(ws, row, col):
+        v = ws.cell(row=row, column=col).value
+        return str(v).strip() if v is not None else ""
+
+    def _rewrite_header_row(ws, row, col_start, new_texts):
+        """把从 col_start 起的连续表头单元格按 new_texts 顺序改写（跳过 MergedCell）。"""
+        for i, txt in enumerate(new_texts):
+            cell = ws.cell(row=row, column=col_start + i)
+            if not isinstance(cell, MergedCell):
+                cell.value = txt
+
+    # --- 设计数据主表区 ---
+    if "设计数据" in wb.sheetnames:
+        ws = wb["设计数据"]
+        if is_container:
+            # 容器主表区 B(2)~D(4)：参数名称|参数单位|数值 -> 参数名称|数值|单位
+            hdr = [_header_text(ws, 1, c) for c in (2, 3, 4)]
+            if hdr[1] == "参数单位" and hdr[0] == "参数名称":
+                _rewrite_header_row(ws, 1, 2, ["参数名称", "数值", "单位"])
+        else:
+            # 换热器主表区 B(2)~E(5)：参数名称|参数单位|壳程数值|管程数值 -> 参数名称|壳程数值|管程数值|单位
+            hdr = [_header_text(ws, 1, c) for c in (2, 3, 4, 5)]
+            if hdr[1] == "参数单位" and hdr[0] == "参数名称":
+                _rewrite_header_row(ws, 1, 2, ["参数名称", "壳程数值", "管程数值", "单位"])
+
+    # --- 通用数据（仅换热器） ---
+    if not is_container and "通用数据" in wb.sheetnames:
+        ws = wb["通用数据"]
+        hdr = [_header_text(ws, 1, c) for c in (2, 3, 4)]
+        if hdr[1] == "参数单位" and hdr[0] == "参数名称":
+            _rewrite_header_row(ws, 1, 2, ["参数名称", "参数值", "单位"])
+
+    # --- 设计数据右侧并排区（多工况小表） ---
+    if "设计数据" in wb.sheetnames:
+        ws = wb["设计数据"]
+
+        def _unmerge(rng: str) -> None:
+            if rng in [str(m) for m in ws.merged_cells.ranges]:
+                ws.unmerge_cells(rng)
+
+        def _restyle(col_start: int, col_end: int, name_col: int, row_end: int) -> None:
+            """迁移后统一样式：居中 + 自动换行；字号沿用参数名称列的字体。"""
+            from copy import copy as _scopy
+            from openpyxl.styles import Alignment as _Align
+            al = _Align(horizontal="center", vertical="center", wrap_text=True)
+            ref_header_font = ws.cell(row=1, column=name_col).font
+            ref_data_font = ws.cell(row=3, column=name_col).font
+            for r in range(1, row_end + 1):
+                font = ref_header_font if r <= 2 else ref_data_font
+                for c in range(col_start, col_end + 1):
+                    cell = ws.cell(row=r, column=c)
+                    if isinstance(cell, MergedCell):
+                        continue
+                    cell.alignment = al
+                    cell.font = _scopy(font)
+
+        if is_container:
+            # 容器右侧区正确布局: F参数名称|G工况2数值|H工况3数值|I单位
+            if _header_text(ws, 1, 6) == "参数名称" and _header_text(ws, 1, 7) == "工况2":
+                _restyle(6, 9, 6, 8)  # 已是正确布局，仅统一样式
+            elif _header_text(ws, 1, 6) == "参数名称" and _header_text(ws, 1, 7) == "参数单位":
+                # 真旧布局: F参数名称|G参数单位|H工况2|I工况3 -> 正确布局
+                # 工况2 H->G、工况3 I->H、单位 G->I；参数名 F 不动。
+                _unmerge("G1:G2")  # 旧参数单位合并，新 G2 需放「数值」
+                for row in range(3, 9):
+                    old_unit = ws.cell(row=row, column=7).value   # G 旧单位
+                    old_gk2 = ws.cell(row=row, column=8).value    # H 旧工况2
+                    old_gk3 = ws.cell(row=row, column=9).value    # I 旧工况3
+                    ws.cell(row=row, column=7).value = old_gk2
+                    ws.cell(row=row, column=8).value = old_gk3
+                    ws.cell(row=row, column=9).value = old_unit
+                # 表头
+                ws.cell(row=1, column=7).value = "工况2"
+                ws.cell(row=1, column=8).value = "工况3"
+                ws.cell(row=1, column=9).value = "单位"
+                ws.cell(row=2, column=7).value = "数值"
+                ws.cell(row=2, column=8).value = "数值"
+                ws.cell(row=2, column=9).value = None
+                if "I1:I2" not in [str(m) for m in ws.merged_cells.ranges]:
+                    ws.merge_cells("I1:I2")
+                _restyle(6, 9, 6, 8)
+            elif _header_text(ws, 1, 7) == "参数名称":
+                # 中间态（按 G参数名称|H工况2|I工况3|J单位 写过一次的文件）:
+                # 参数名 G->F、工况2 H->G、工况3 I->H、单位 J->I
+                _unmerge("G1:G2")
+                for row in range(3, 9):
+                    old_name = ws.cell(row=row, column=7).value
+                    old_gk2 = ws.cell(row=row, column=8).value
+                    old_gk3 = ws.cell(row=row, column=9).value
+                    old_unit = ws.cell(row=row, column=10).value
+                    if old_name not in (None, ""):
+                        ws.cell(row=row, column=6).value = old_name
+                    ws.cell(row=row, column=7).value = old_gk2
+                    ws.cell(row=row, column=8).value = old_gk3
+                    ws.cell(row=row, column=9).value = old_unit
+                    ws.cell(row=row, column=10).value = None
+                ws.cell(row=1, column=6).value = "参数名称"
+                ws.cell(row=2, column=6).value = None
+                ws.cell(row=1, column=7).value = "工况2"
+                ws.cell(row=1, column=8).value = "工况3"
+                ws.cell(row=1, column=9).value = "单位"
+                ws.cell(row=1, column=10).value = None
+                ws.cell(row=2, column=7).value = "数值"
+                ws.cell(row=2, column=8).value = "数值"
+                ws.cell(row=2, column=9).value = None
+                ws.cell(row=2, column=10).value = None
+                if "F1:F2" not in [str(m) for m in ws.merged_cells.ranges]:
+                    ws.merge_cells("F1:F2")
+                if "I1:I2" not in [str(m) for m in ws.merged_cells.ranges]:
+                    ws.merge_cells("I1:I2")
+                _restyle(6, 9, 6, 8)
+        else:
+            # 换热器右侧区正确布局: G参数名称|H/I工况2(壳/管)|J/K工况3(壳/管)|L单位
+            if _header_text(ws, 1, 7) == "参数名称" and _header_text(ws, 1, 8) == "工况2":
+                _restyle(7, 12, 7, 9)  # 已是正确布局，仅统一样式
+            elif _header_text(ws, 1, 8) == "参数单位":
+                # 真旧布局: G参数名称|H参数单位|I/J工况2|K/L工况3 -> 正确布局
+                # 工况2 I/J->H/I、工况3 K/L->J/K、单位 H->L；参数名 G 不动。
+                _unmerge("I1:J1")
+                _unmerge("K1:L1")
+                _unmerge("H1:H2")
+                for row in range(1, 10):
+                    vals = [ws.cell(row=row, column=c).value for c in range(8, 13)]  # H..L
+                    # 新 H,I,J,K = 旧 I,J,K,L；新 L = 旧 H（单位）
+                    for i, c in enumerate(range(8, 12)):
+                        ws.cell(row=row, column=c).value = vals[i + 1]
+                    ws.cell(row=row, column=12).value = vals[0]
+                ws.cell(row=1, column=12).value = "单位"
+                ws.cell(row=2, column=12).value = None
+                ws.merge_cells("H1:I1")
+                ws.merge_cells("J1:K1")
+                ws.merge_cells("L1:L2")
+                if "G1:G2" not in [str(m) for m in ws.merged_cells.ranges]:
+                    ws.merge_cells("G1:G2")
+                _restyle(7, 12, 7, 9)
+            elif _header_text(ws, 1, 8) == "参数名称":
+                # 中间态（按 H参数名称|I/J工况2|K/L工况3 写过一次的文件）:
+                # 参数名 H->G、工况2 I/J->H/I、工况3 K/L->J/K、单位补 L（由保存时同步）
+                _unmerge("H1:H2")
+                _unmerge("I1:J1")
+                _unmerge("K1:L1")
+                for row in range(3, 10):
+                    old_name = ws.cell(row=row, column=8).value
+                    old_i = ws.cell(row=row, column=9).value
+                    old_j = ws.cell(row=row, column=10).value
+                    old_k = ws.cell(row=row, column=11).value
+                    old_l = ws.cell(row=row, column=12).value
+                    if old_name not in (None, ""):
+                        ws.cell(row=row, column=7).value = old_name
+                    ws.cell(row=row, column=8).value = old_i
+                    ws.cell(row=row, column=9).value = old_j
+                    ws.cell(row=row, column=10).value = old_k
+                    ws.cell(row=row, column=11).value = old_l
+                    ws.cell(row=row, column=12).value = None
+                ws.cell(row=1, column=7).value = "参数名称"
+                ws.cell(row=2, column=7).value = None
+                ws.cell(row=1, column=8).value = "工况2"
+                ws.cell(row=1, column=9).value = None
+                ws.cell(row=1, column=10).value = "工况3"
+                ws.cell(row=1, column=11).value = None
+                ws.cell(row=1, column=12).value = "单位"
+                ws.cell(row=2, column=8).value = "壳程数值"
+                ws.cell(row=2, column=9).value = "管程数值"
+                ws.cell(row=2, column=10).value = "壳程数值"
+                ws.cell(row=2, column=11).value = "管程数值"
+                ws.cell(row=2, column=12).value = None
+                ws.merge_cells("G1:G2")
+                ws.merge_cells("H1:I1")
+                ws.merge_cells("J1:K1")
+                ws.merge_cells("L1:L2")
+                _restyle(7, 12, 7, 9)
+
+
 def save_local_condition_file(product_id: int, viewer: QWidget, local_path_override: str = None) -> bool:
     """
     保存界面数据到本地 Excel，如果文件被占用则提示并返回 False。
     —— 改动：写出时使用“默认顺序”的行索引，确保导出的 Excel 始终是固定顺序。
     local_path_override：若指定则写出到此路径（用于本地文件夹恢复时与活动库「产品文件夹绝对路径」一致）。
     """
+    from modules.condition_input.design_value_sync import before_save
+    before_save(viewer, db_config_2)
     try:
         if local_path_override:
             local_path = os.path.normpath(local_path_override)
@@ -5561,11 +5873,14 @@ def save_local_condition_file(product_id: int, viewer: QWidget, local_path_overr
             setattr(viewer, "_local_condition_xlsx_missing", True)
         _notify_local_condition_xlsx_missing(viewer, f"未找到文件：{local_path}")
         return False
+    # === 兼容旧产品：保存前把旧列序表头纠正为新列序（单位在数值后） ===
+    is_container = is_container_viewer(viewer)
+    _normalize_legacy_header_layout(wb, is_container)
+
     # === 关键：获取每张表的“默认写出顺序”索引 ===
     order_std = get_row_index_order_for_default_write(viewer.tableWidget_product_std)
     order_design = get_row_index_order_for_default_write(viewer.tableWidget_design_data)
     order_general = get_row_index_order_for_default_write(viewer.tableWidget_general_data)
-    is_container = is_container_viewer(viewer)
     # 检测/涂漆没有“参数ID默认顺序”的诉求，仍按当前显示顺序写
     order_trail = None
     order_coating = None
@@ -5576,15 +5891,20 @@ def save_local_condition_file(product_id: int, viewer: QWidget, local_path_overr
     )
     design_col_start = 1
     if is_container:
-        design_col_end = 4  # 仅写出：参数名称/单位/数值，不写隐藏管程列到 E 列
-    else:
+        # 需求改动：界面列序变为 名称/壳程(数值)/管程(隐藏)/单位，
+        # 写出时跳过隐藏管程列，Excel 依次为 B参数名称、C数值、D单位
         design_col_end = 5
+        design_skip_cols = {3}
+    else:
+        # 换热器界面列序：名称/壳程/管程/单位 → Excel B/C/D/E
+        design_col_end = 5
+        design_skip_cols = None
     design_excel_col_offset = 2
     update_sheet_from_table(
         wb["设计数据"], viewer.tableWidget_design_data,
         col_start=design_col_start, col_end=design_col_end,
         excel_col_offset=design_excel_col_offset, excel_row_offset=2,
-        row_index_order=order_design
+        row_index_order=order_design, skip_cols=design_skip_cols
     )
     if is_container:
         _sync_container_design_right_column(
@@ -5700,6 +6020,7 @@ def _excel_cell_value_from_text(text: str):
         return s
 
 
+# 0910新修改-容器管口导入模板值用com方法写入
 # 表格程序 COM ProgID：甲方环境优先 WPS，其后回退微软 Excel
 _SPREADSHEET_COM_PROG_IDS = (
     "et.Application",     # WPS 专业版表格
@@ -5957,29 +6278,44 @@ def sync_container_nozzle_template_dims(
 
 def update_sheet_from_table(sheet, table_widget, col_start=0, col_end=None,
                             excel_col_offset=1, excel_row_offset=2,
-                            row_index_order=None):
+                            row_index_order=None, skip_cols=None):
     """
     将 table_widget 的指定列范围写入到 sheet 中，跳过 MergedCell，支持 Excel 起始列和起始行偏移
     —— 改动：支持 row_index_order（行索引列表）；若为 None 则使用 0..n-1。
+    —— 需求改动：支持 skip_cols（跳过的界面列集合，如容器隐藏的管程列），
+       跳过的列不占用 Excel 列位（后续列依次前移）。
     """
     rows = table_widget.rowCount()
     total_cols = table_widget.columnCount()
     col_end = col_end if col_end is not None else total_cols
+    skip_cols = set(skip_cols or ())
 
     row_indices = row_index_order if row_index_order is not None else list(range(rows))
 
+    from openpyxl.styles import Alignment as _Align
+    align_center = _Align(horizontal="center", vertical="center", wrap_text=True)
+
     for logical_row_idx, row in enumerate(row_indices):
+        excel_col = excel_col_offset
         for col in range(col_start, col_end):
+            if col in skip_cols:
+                continue
             item = table_widget.item(row, col)
             value = item.text() if item else ""
 
             excel_row = logical_row_idx + excel_row_offset
-            excel_col = excel_col_offset + (col - col_start)
 
             cell = sheet.cell(row=excel_row, column=excel_col)
-            if isinstance(cell, MergedCell):
-                continue
-            cell.value = value
+            if not isinstance(cell, MergedCell):
+                cell.value = value
+                # 数值/单位等列统一居中；参数名称列保持模板原有对齐
+                try:
+                    field = resolve_header_field_name(table_widget, col)
+                except Exception:
+                    field = None
+                if field != "参数名称":
+                    cell.alignment = align_center
+            excel_col += 1
 
 
 def _clear_container_design_excel_aux_columns(sheet, current_data_rows=None):
@@ -5990,7 +6326,10 @@ def _clear_container_design_excel_aux_columns(sheet, current_data_rows=None):
 
 
 def _sync_container_design_right_column(sheet, table_widget, row_index_order=None):
-    """同步容器 Excel 设计数据表右侧并排区（F/G 列：参数名称与单位；H/I 由多工况写出）。"""
+    """同步容器 Excel 设计数据表右侧并排区（F 列参数名称、I 列单位；G/H 由多工况写出）。
+
+    需求确认版布局：右侧并排区 F参数名称 | G工况2数值 | H工况3数值 | I单位。
+    """
     from openpyxl.styles import Alignment
 
     header_map = get_header_column_map(table_widget)
@@ -6006,8 +6345,8 @@ def _sync_container_design_right_column(sheet, table_widget, row_index_order=Non
             if not name_item or name_item.text().strip() != param_name:
                 continue
             unit_item = table_widget.item(row, unit_col)
-            name_cell = sheet.cell(row=excel_row, column=6, value=param_name)
-            unit_cell = sheet.cell(row=excel_row, column=7, value=unit_item.text() if unit_item else "")
+            name_cell = sheet.cell(row=excel_row, column=6, value=param_name)   # F 列
+            unit_cell = sheet.cell(row=excel_row, column=9, value=unit_item.text() if unit_item else "")  # I 列
             name_cell.alignment = unit_cell.alignment = align_center
             break
 
@@ -6052,10 +6391,11 @@ def fill_multi_conditions(sheet, product_id, table_widget=None, row_index_order=
 
     if is_container:
         # 先清空工况列，再按工况号精确写入，避免残留或错位
+        # 布局（需求确认版）：F参数名称|G工况2数值|H工况3数值|I单位
         for row in range(3, 8):
+            sheet.cell(row=row, column=7).value = None
             sheet.cell(row=row, column=8).value = None
-            sheet.cell(row=row, column=9).value = None
-        for gk_no, col_idx in ((2, 8), (3, 9)):
+        for gk_no, col_idx in ((2, 7), (3, 8)):
             values = gongkuang_by_name.get(gk_no, {})
             for idx, pname in enumerate(CONTAINER_DESIGN_RIGHT_PARAMS):
                 pair = values.get(pname, ("", ""))
@@ -6086,14 +6426,14 @@ def fill_multi_conditions(sheet, product_id, table_widget=None, row_index_order=
         for idx, (kc_val, gc_val) in enumerate(values):
             excel_row = idx + 3
             if gk_no == 2:
-                c1 = sheet.cell(row=excel_row, column=9)  # I列
-                c2 = sheet.cell(row=excel_row, column=10)  # J列
+                c1 = sheet.cell(row=excel_row, column=8)  # H列
+                c2 = sheet.cell(row=excel_row, column=9)  # I列
                 c1.value, c2.value = kc_val, gc_val
                 c1.alignment = c2.alignment = align_center
                 print(f"[多工况导出][DEBUG] 工况2 -> row={excel_row}, kc={kc_val}, gc={gc_val}")
             elif gk_no == 3:
-                c1 = sheet.cell(row=excel_row, column=11)  # K列
-                c2 = sheet.cell(row=excel_row, column=12)  # L列
+                c1 = sheet.cell(row=excel_row, column=10)  # J列
+                c2 = sheet.cell(row=excel_row, column=11)  # K列
                 c1.value, c2.value = kc_val, gc_val
                 c1.alignment = c2.alignment = align_center
                 print(f"[多工况导出][DEBUG] 工况3 -> row={excel_row}, kc={kc_val}, gc={gc_val}")
@@ -6221,24 +6561,28 @@ def handle_cross_table_triggers(viewer: QWidget, changed_table: QTableWidget, ro
 
         param_name = name_item.text().strip()
 
+        # 需求改动：列号按字段名定位（单位列挪到最右后，壳程/管程列号前移）
+        _d_shell_col = get_header_column_map(changed_table).get("壳程数值", 3)
+        _d_tube_col = get_header_column_map(changed_table).get("管程数值", 4)
+
         # ✅ 介质特性（是否液化气体）变更 → 反向校验同列装量系数
         if param_name == "介质特性（是否液化气体）":
             _revalidate_filling_factor_for_column(viewer, changed_table, col)
 
         # ✅ 焊接接头系数联动检测数据
         elif "焊接接头系数*" in param_name:
-            if col == 3:
-                shell_val = changed_table.item(row, 3).text().strip()
+            if col == _d_shell_col:
+                shell_val = changed_table.item(row, _d_shell_col).text().strip()
                 update_trail_table_side_only(viewer.tableWidget_trail_data, "壳程", shell_val, undo_stack)
                 show_info_tip(viewer, trail_weld_factor_refresh_tip(viewer, "壳程"))
-            elif col == 4:
-                tube_val = changed_table.item(row, 4).text().strip()
+            elif col == _d_tube_col:
+                tube_val = changed_table.item(row, _d_tube_col).text().strip()
                 update_trail_table_side_only(viewer.tableWidget_trail_data, "管程", tube_val, undo_stack)
                 show_info_tip(viewer, trail_weld_factor_refresh_tip(viewer, "管程"))
 
         # ✅ 绝热层类型联动
         elif param_name == "绝热类型":
-            side = "壳程" if col == 3 else "管程" if col == 4 else None
+            side = "壳程" if col == _d_shell_col else "管程" if col == _d_tube_col else None
             if not side:
                 return
 
@@ -6263,7 +6607,7 @@ def handle_cross_table_triggers(viewer: QWidget, changed_table: QTableWidget, ro
                 if not sub_item or sub_item.text().strip() not in param_names:
                     continue
 
-                target_col = 3 if side == "壳程" else 4
+                target_col = _d_shell_col if side == "壳程" else _d_tube_col
                 target_item = changed_table.item(r, target_col)
                 if target_item is None:
                     target_item = QTableWidgetItem()
@@ -6279,7 +6623,7 @@ def handle_cross_table_triggers(viewer: QWidget, changed_table: QTableWidget, ro
 
         # 1206新修改-外径、外径系列、是否已外径为基准、公称直径联动
         # ✅ 公称直径* 变化 → 触发外径自动填充（仅当“是否以外径为基准*”为“是”时）
-        elif param_name == "公称直径*" and col in (3, 4):
+        elif param_name == "公称直径*" and col in (_d_shell_col, _d_tube_col):
             if is_container_viewer(viewer) and col == get_header_column_map(changed_table).get("壳程数值", 3):
                 if _is_container_outer_by_diameter_enabled(viewer):
                     try:
@@ -6363,12 +6707,14 @@ def handle_cross_table_triggers(viewer: QWidget, changed_table: QTableWidget, ro
     # 1206新修改-外径、外径系列、是否已外径为基准、公称直径联动
     # ✅ 通用数据：外径系列 变化 → 触发外径自动填充
     elif changed_table == viewer.tableWidget_general_data:
-        name_item = changed_table.item(row, 1)
+        # 需求改动：参数值列号按字段名定位（单位列挪到最右后由 3 变为 2）
+        _g_name_col, _g_val_col = _general_name_value_cols(changed_table)
+        name_item = changed_table.item(row, _g_name_col)
         if not name_item:
             return
         param_name = name_item.text().strip()
         # 外径系列变更
-        if param_name == "外径系列" and col == 3:
+        if param_name == "外径系列" and col == _g_val_col:
             # 防抖：避免代理与 itemChanged 双路径导致短时间重复触发
             try:
                 import time
@@ -6381,7 +6727,7 @@ def handle_cross_table_triggers(viewer: QWidget, changed_table: QTableWidget, ro
                 pass
             # 0506新修改-配置库-外径系列-外径
             # 获取新的外径系列值
-            new_series = changed_table.item(row, 3).text().strip() if changed_table.item(row, 3) else ""
+            new_series = changed_table.item(row, _g_val_col).text().strip() if changed_table.item(row, _g_val_col) else ""
 
             # 注意：不清除"不在表内DN"的标记，让系统继续使用公式计算外径值
             # 用户修改外径系列时，仍然保持DN不在映射表中的状态

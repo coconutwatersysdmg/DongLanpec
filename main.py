@@ -579,6 +579,10 @@ def get_product_form_from_db(product_id: str) -> str:
                 # 如果是 AEM，就返回 AEM
                 print(f"    ↳ 逻辑转换: 保持为 'AEM'")
                 return 'AEM'
+            # 1210新修改-AEL产品形式（换热器新增型式，参数/校验口径同 AEM）
+            if raw_product_form == 'AEL':
+                print(f"    ↳ 逻辑转换: 保持为 'AEL'")
+                return 'AEL'
             # 0515新修改-NEN(H)产品型式
             if raw_product_form == 'NEN(H)':
                 # 如果是 NEN(H)，就返回 NEN(H)
@@ -2581,7 +2585,7 @@ if __name__ == "__main__":
     # import modules.chanpinguanli.main as cpgl_main
     from modules.buguan.buguan_ziyong.My_Piping import TubeLayoutEditor
     from modules.qiangdujisuan.jiekou_python.jisuanjiemian import JisuanResultViewer
-    from modules.yudingyi.predefined import yudingyi
+    from modules.yudingyi.predefined import ConfigLibraryWidget
     from modules.chanpinguanli.main2 import cpgl_Stats
 
     window.showMaximized()#0524新修改-初始界面最大化

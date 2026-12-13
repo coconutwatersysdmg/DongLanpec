@@ -298,10 +298,13 @@ def check_dn(value, tip_widget, param_name, column_name, table_widget, col_index
                 general_table = getattr(viewer, "tableWidget_general_data", None)
                 if general_table:
                     is_outer_by_diameter = False
+                    # 需求改动：通用数据表列号按字段名定位（单位列挪到最右后，参数值列由 3 变为 2）
+                    from modules.condition_input.funcs.funcs_cdt_input import _general_name_value_cols
+                    _gn_col, _gv_col = _general_name_value_cols(general_table)
                     for r in range(general_table.rowCount()):
-                        name_item = general_table.item(r, 1)
+                        name_item = general_table.item(r, _gn_col)
                         if name_item and name_item.text().strip() == "是否以外径为基准*":
-                            value_item = general_table.item(r, 3)
+                            value_item = general_table.item(r, _gv_col)
                             if value_item:
                                 val = value_item.text().strip()
                                 # is_outer_by_diameter = (val == "是")
@@ -324,13 +327,16 @@ def check_dn(value, tip_widget, param_name, column_name, table_widget, col_index
 
     if table_widget:
         # 直接取当前行的壳程管程数值
+        # 需求改动：设计数据表列号按字段名定位（单位列挪到最右后，壳程/管程列号前移）
+        from modules.condition_input.funcs.funcs_cdt_input import _design_name_shell_tube_cols
+        _n_col, _s_col, _t_col = _design_name_shell_tube_cols(table_widget)
         for row in range(table_widget.rowCount()):
-            param_item = table_widget.item(row, 1)
+            param_item = table_widget.item(row, _n_col)
             if not param_item:
                 continue
             if param_item.text().strip() == "公称直径*":
-                shell_item = table_widget.item(row, 3)  # 壳程列
-                tube_item = table_widget.item(row, 4)   # 管程列
+                shell_item = table_widget.item(row, _s_col)  # 壳程列
+                tube_item = table_widget.item(row, _t_col)   # 管程列
 
                 if shell_item and shell_item.text().strip():
                     try:
@@ -358,7 +364,7 @@ def check_dn(value, tip_widget, param_name, column_name, table_widget, col_index
 
         raw_product_form = _get_raw_product_form_from_product_db(table_widget)
         raw_form = raw_product_form.strip().upper() if raw_product_form else ""
-        gx_types = {"AEU", "BEU", "AES", "BES", "AKU", "BKU", "AEM", "BEM", "NEN", "NEN(H)"}
+        gx_types = {"AEU", "BEU", "AES", "BES", "AKU", "BKU", "AEM", "AEL", "BEM", "NEN", "NEN(H)"}
 
         if dp_val is not None:
             if raw_form in gx_types and dn_val * dp_val > 40500:
@@ -960,7 +966,7 @@ def check_design_pressure(value, tip_widget, param_name, column_name, table_widg
         raw_product_form = _get_raw_product_form_from_product_db(table_widget)
         if raw_product_form:
             raw_form = raw_product_form.strip().upper()
-            gx_types = {"AEU", "BEU", "AES", "BES", "AKU", "BKU", "AEM", "BEM", "NEN", "NEN(H)"}
+            gx_types = {"AEU", "BEU", "AES", "BES", "AKU", "BKU", "AEM", "AEL", "BEM", "NEN", "NEN(H)"}
             if raw_form in gx_types:
                 if dp * dn > 40500:
                     return "error", "设计压力（MPa）与公称直径（DN）的乘积＞4.05x10^4，不合规。"
@@ -1069,7 +1075,7 @@ def check_design_temp_max(value, tip_widget, param_name, column_name, table_widg
         elif (temp - work_temp_max) > 50:
             return "warn", "设计温度相对于工作温度的裕度较大。"
     # 0506新增：双向检验
-    # 反向联动校验（NEN/BEM/AEM）：
+    # 反向联动校验（NEN/BEM/AEM/AEL）：
     # 当先输入“沿长度平均的换热管金属温度*”后再输入“设计温度（最高）*”时，
     # 也要检查 avg_tube_metal_temp < 设计温度（最高）*
     try:
@@ -1077,7 +1083,7 @@ def check_design_temp_max(value, tip_widget, param_name, column_name, table_widg
     except Exception:
         raw_form = ""
 
-    if raw_form in {"nen", "bem", "aem", "nen(h)"}:
+    if raw_form in {"nen", "bem", "aem", "ael", "nen(h)"}:
         avg_tube_metal_temp = None
         avg_shell_metal_temp = None
         for row in range(table_widget.rowCount()):
@@ -1172,7 +1178,7 @@ def check_design_temp_min(value, tip_widget, param_name, column_name, table_widg
         if temp < work_ref and (work_ref - temp) > 50:
             return "warn", "最低设计温度相对于工作温度的裕度较大。"
     # 0506新增：双向检验
-    # 反向联动校验（NEN/BEM/AEM）：
+    # 反向联动校验（NEN/BEM/AEM/AEL）：
     # 当先输入“沿长度平均的换热管/壳程圆筒金属温度*”后再输入“最低设计温度”时，
     # 也要检查 avg_metal_temp > 最低设计温度
     try:
@@ -1180,7 +1186,7 @@ def check_design_temp_min(value, tip_widget, param_name, column_name, table_widg
     except Exception:
         raw_form = ""
 
-    if raw_form in {"nen", "bem", "aem", "nen(h)"}:
+    if raw_form in {"nen", "bem", "aem", "ael", "nen(h)"}:
         avg_tube_metal_temp = None
         avg_shell_metal_temp = None
 

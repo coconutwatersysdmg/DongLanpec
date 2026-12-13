@@ -15,7 +15,10 @@ from PyQt5.QtWidgets import (
     QHeaderView,
 )
 from modules.condition_input.funcs.ctrl_helper import enable_full_undo
-from modules.chanpinguanli.project_confirm_btn import show_info_dialog, show_critical_dialog
+from modules.chanpinguanli.project_confirm_btn import (
+    show_info_dialog,
+    show_critical_dialog,
+)
 # 0522新修改
 from modules.condition_input.funcs.funcs_cdt_input import (
     apply_table_style,
@@ -131,16 +134,18 @@ class MultiConditionsDialog(QDialog):
             kc_val, gc_val = data_map.get(pname, ("", ""))
             kc_item = QTableWidgetItem(str(kc_val))
             kc_item.setTextAlignment(Qt.AlignCenter)  # 设置居中
-            self.tableWidget.setItem(r, 1, kc_item)
+            self.tableWidget.setItem(r, 0, kc_item)
 
             if not getattr(self, "is_container", False):
                 gc_item = QTableWidgetItem(str(gc_val))
                 gc_item.setTextAlignment(Qt.AlignCenter)  # 设置居中
-                self.tableWidget.setItem(r, 2, gc_item)
+                self.tableWidget.setItem(r, 1, gc_item)
 
+            # 单位列移到最右端（数值列之后）
             # self.tableWidget.setItem(r, 2, QTableWidgetItem(self.PARAM_UNITS[r]))
-            # 获取参数单位列（0列）的单元格
-            unit_item = self.tableWidget.item(r, 0)
+            # 获取参数单位列（最后一列）的单元格
+            unit_col = self.tableWidget.columnCount() - 1
+            unit_item = self.tableWidget.item(r, unit_col)
             if unit_item:
                 # 移除可编辑标志，保留其他默认标志（如选中、启用等）
                 unit_item.setFlags(unit_item.flags() & ~Qt.ItemIsEditable)
@@ -199,15 +204,15 @@ class MultiConditionsDialog(QDialog):
         self.tableWidget.setRowCount(len(self.PARAM_NAMES))
         if self.is_container:
             self.tableWidget.setColumnCount(2)
-            self.tableWidget.setHorizontalHeaderLabels(["参数单位", "数值"])
-            # 强制覆盖 .ui 里残留的换热器单位
+            self.tableWidget.setHorizontalHeaderLabels(["数值", "单位"])
+            # 强制覆盖 .ui 里残留的换热器单位，单位挪到最后一列
             for r, unit in enumerate(self.PARAM_UNITS):
                 unit_item = QTableWidgetItem(unit)
                 unit_item.setTextAlignment(Qt.AlignCenter)
-                self.tableWidget.setItem(r, 0, unit_item)
+                self.tableWidget.setItem(r, 1, unit_item)
         else:
             self.tableWidget.setColumnCount(3)
-            self.tableWidget.setHorizontalHeaderLabels(["参数单位", "壳程数值", "管程数值"])
+            self.tableWidget.setHorizontalHeaderLabels(["壳程数值", "管程数值", "单位"])
 
         # 0522新修改
         apply_table_style(self.tableWidget, keep_vertical_header=True)
@@ -262,9 +267,12 @@ class MultiConditionsDialog(QDialog):
             self.btnok.clicked.connect(self.save_current_gongkuang)
         else:
             print("[多工况] 警告：UI 中找不到 btnok 按钮")
-        # 0522新修改
-        if hasattr(self, "btncanl"):
-            self.btncanl.clicked.connect(self.reject)
+        # 1113改动：取消键改为「清空」，一键清空当前工况的数值（按钮文案只在 .ui 里维护）
+        if hasattr(self, "btnclear"):
+            self.btnclear.setToolTip("清空当前工况的全部数值；点「确定」或切换工况时写入保存")
+            self.btnclear.clicked.connect(self.clear_current_gongkuang)
+        else:
+            print("[多工况] 警告：UI 中找不到 btnclear 按钮")
 
         # 默认加载工况1数据
         self.load_gongkuang_data(1)
@@ -357,9 +365,10 @@ class MultiConditionsDialog(QDialog):
             return f"{param_name}[工况{gongkuang_no}]"
 
     def _get_param_unit_for_multi(self, row_index, param_name):
-        """优先使用多工况弹窗表格第0列单位，缺失时回退主界面设计数据表单位。"""
+        """优先使用多工况弹窗表格最后一列单位，缺失时回退主界面设计数据表单位。"""
         try:
-            unit_item = self.tableWidget.item(row_index, 0)
+            unit_col = self.tableWidget.columnCount() - 1
+            unit_item = self.tableWidget.item(row_index, unit_col)
             if unit_item and unit_item.text() and unit_item.text().strip():
                 return unit_item.text().strip()
         except Exception:
@@ -370,10 +379,15 @@ class MultiConditionsDialog(QDialog):
         if not parent or not hasattr(parent, "tableWidget_design_data"):
             return ""
         table = parent.tableWidget_design_data
+        # 需求改动：主表单位列按字段名定位（挪到最右后列号由 2 变为 4）
+        from modules.condition_input.funcs.funcs_cdt_input import get_header_column_map
+        _hm = get_header_column_map(table)
+        _name_col = _hm.get("参数名称", 1)
+        _unit_col = _hm.get("参数单位", 2)
         for row in range(table.rowCount()):
-            name_item = table.item(row, 1)
+            name_item = table.item(row, _name_col)
             if name_item and name_item.text().strip() == param_name:
-                unit_item = table.item(row, 2)
+                unit_item = table.item(row, _unit_col)
                 return unit_item.text().strip() if unit_item and unit_item.text() else ""
         return ""
 
@@ -427,8 +441,8 @@ class MultiConditionsDialog(QDialog):
                     r2 = cur.fetchone() or {}
                     multi_max = int(r2.get("max_id") or 0)
 
-                    # 模板最大ID（按产品型式：NEN/AEM/BEM 额外包含 'NEN,AEM,BEM' 行；其余仅'all'）
-                    if product_form in ("NEN", "AEM", "BEM", "NEN(H)", "单腔型", "双腔型"):
+                    # 模板最大ID（按产品型式：NEN/AEM/AEL/BEM 额外包含对应型式行；其余仅'all'）
+                    if product_form in ("NEN", "AEM", "AEL", "BEM", "NEN(H)", "单腔型", "双腔型"):
                         cur.execute(
                             """
                             SELECT MAX(设计数据参数ID) AS max_id
@@ -504,15 +518,21 @@ class MultiConditionsDialog(QDialog):
             parent = self.parent()
             if parent and hasattr(parent, "tableWidget_design_data"):
                 table = parent.tableWidget_design_data
+                # 需求改动：主表列号按字段名定位（单位列挪到最右后，壳程/管程列号前移）
+                from modules.condition_input.funcs.funcs_cdt_input import get_header_column_map
+                _hm = get_header_column_map(table)
+                _name_col = _hm.get("参数名称", 1)
+                _shell_col = _hm.get("壳程数值", 3)
+                _tube_col = _hm.get("管程数值", 4)
                 for pname in self.PARAM_NAMES:
                     val_kc, val_gc = "", ""
                     for row in range(table.rowCount()):
-                        name_item = table.item(row, 1)  # 第1列: 参数名称
+                        name_item = table.item(row, _name_col)  # 参数名称列
                         if name_item and name_item.text().strip() == pname:
-                            kc_item = table.item(row, 3)  # 第3列: 壳程数值/数值
+                            kc_item = table.item(row, _shell_col)  # 壳程数值/数值
                             val_kc = kc_item.text() if kc_item else ""
                             if not getattr(self, "is_container", False):
-                                gc_item = table.item(row, 4)  # 第4列: 管程数值
+                                gc_item = table.item(row, _tube_col)  # 管程数值
                                 val_gc = gc_item.text() if gc_item else ""
                             break
                     data_map[pname] = (val_kc, val_gc)
@@ -560,21 +580,67 @@ class MultiConditionsDialog(QDialog):
             return
         table = parent.tableWidget_design_data
         gongkuang_no = 1
+        # 需求改动：主表列号按字段名定位（单位列挪到最右后，壳程/管程列号前移）
+        from modules.condition_input.funcs.funcs_cdt_input import get_header_column_map
+        _hm = get_header_column_map(table)
+        _name_col = _hm.get("参数名称", 1)
+        _shell_col = _hm.get("壳程数值", 3)
+        _tube_col = _hm.get("管程数值", 4)
         for pname in self.PARAM_NAMES:
             kc_val, gc_val = self._data_cache[gongkuang_no][pname]
             for row in range(table.rowCount()):
-                name_item = table.item(row, 1)
+                name_item = table.item(row, _name_col)
                 if name_item and name_item.text().strip() == pname:
                     item_kc = QTableWidgetItem(kc_val)
                     item_kc.setTextAlignment(Qt.AlignCenter)
-                    table.setItem(row, 3, item_kc)
+                    table.setItem(row, _shell_col, item_kc)
 
                     if not getattr(self, "is_container", False):
                         item_gc = QTableWidgetItem(gc_val)
                         item_gc.setTextAlignment(Qt.AlignCenter)
-                        table.setItem(row, 4, item_gc)
+                        table.setItem(row, _tube_col, item_gc)
                     break
         revalidate_custom_trial_pressure_for_table(parent, table)
+
+    def _is_table_empty(self):
+        """数值列是否已经全为空（单位列不计）。"""
+        value_cols = [0] if getattr(self, "is_container", False) else [0, 1]
+        for r in range(self.tableWidget.rowCount()):
+            for c in value_cols:
+                item = self.tableWidget.item(r, c)
+                if item is not None and item.text().strip():
+                    return False
+        return True
+
+    def clear_current_gongkuang(self):
+        """1114：一键清空「当前工况」的数值（单位列保留、不关窗、无确认框、不落库）。
+        只清界面与缓存；实际写入沿用原有两条路径：
+          - 点弹窗底部「确定」→ 立即写（工况1 回主界面表格，工况2/3 commit 到数据库）
+          - 切换工况 → 自动写（原有逻辑）
+        只读模式下不执行。
+        """
+        if getattr(self, "_readonly_local_files", False):
+            return
+
+        # 已经全空就不用清（也避免对库做无意义的空值写入）
+        if self._is_table_empty():
+            return
+
+        gk = self.current_gongkuang
+
+        # 清空数值列（容器只有 1 个数值列；换热器为壳程/管程 2 列），单位列不动
+        value_cols = [0] if getattr(self, "is_container", False) else [0, 1]
+        for r in range(self.tableWidget.rowCount()):
+            for c in value_cols:
+                item = self.tableWidget.item(r, c)
+                if item is not None:
+                    item.setText("")
+                else:
+                    empty_item = QTableWidgetItem("")
+                    empty_item.setTextAlignment(Qt.AlignCenter)
+                    self.tableWidget.setItem(r, c, empty_item)
+        # 同步清空缓存：切走时自动保存写的是这份空值，切回来也不会冒出旧值
+        self._data_cache[gk] = {p: ("", "") for p in self.PARAM_NAMES}
 
     def save_current_gongkuang(self):
         if getattr(self, "_readonly_local_files", False):
@@ -698,6 +764,10 @@ class MultiConditionsDialog(QDialog):
                             WHERE 产品ID=%s AND 参数名称=%s
                         """, (param_unit, kc_val, gc_val, self.product_id, db_field))
                     else:
+                        # 1114：全空值不插库——避免「清空一个从未保存过的工况」留下 6 条空记录
+                        # （与 Excel 导入多工况的处理一致；多工况标识只统计非空值，不受影响）
+                        if not (kc_val or gc_val):
+                            continue
                         cur.execute("""
                             INSERT INTO 产品设计活动表_设计数据表
                                 (设计数据参数ID, 产品ID, 参数名称, 参数单位, 壳程数值, 管程数值)
@@ -729,7 +799,7 @@ class MultiConditionsDialog(QDialog):
             return
 
 
-        # 保存当前工况数据到缓存
+        # 保存当前工况数据到缓存（1113：清空后切走也照常保存，空值同样写入库/主界面）
         self._auto_save_current_gongkuang(self.current_gongkuang)
 
         # 加载新工况数据
@@ -747,8 +817,8 @@ class MultiConditionsDialog(QDialog):
     def _save_to_cache(self, gongkuang_no):
         data_map = {}
         for r, pname in enumerate(self.PARAM_NAMES):
-            kc_item = self.tableWidget.item(r, 1)
-            gc_item = self.tableWidget.item(r, 2) if not getattr(self, "is_container", False) else None
+            kc_item = self.tableWidget.item(r, 0)
+            gc_item = self.tableWidget.item(r, 1) if not getattr(self, "is_container", False) else None
 
             kc_val = kc_item.text().strip() if kc_item else ""
             gc_val = gc_item.text().strip() if gc_item else ""
