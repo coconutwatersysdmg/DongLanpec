@@ -188,7 +188,11 @@ def build_plan(parameters: dict, product_type: str, total_holes: int,
             "options": {"旁路挡板厚度": str(bp_thick)},
             "note": bp_reason,
         })
-        basis.append(f"【旁路挡板】{bp_reason}；厚度取 {src_note} = {bp_thick:g}mm；最外侧距切口端面 <=75mm（7.8.3.2.1）。")
+        basis.append(
+            f"【旁路挡板】{bp_reason}；厚度取 {src_note} = {bp_thick:g}mm；"
+            f"布置在折流板切口之间的管束外缘（正式程序 is_outside_baffle_cut："
+            f"落在切口缺口区的点会提示改位），板外缘贴折流板外径圆（7.8.3.2.1）。"
+        )
 
     # --- 挡管（分程隔板槽背面）---
     bt_count, bt_reason = periodic_count(baffle_gap, pitch)
@@ -198,7 +202,13 @@ def build_plan(parameters: dict, product_type: str, total_holes: int,
             "options": {"中间挡管安装方式": _text(parameters, "中间挡管安装方式", "贯穿")},
             "note": bt_reason,
         })
-        basis.append(f"【挡管】{bt_reason}；分程隔板槽背面，伸出折流板 <=50mm，壁厚 min(1.6mm, 换热管厚)（7.8.3.3）。")
+        basis.append(
+            f"【挡管】{bt_reason}；分程隔板槽背面，伸出折流板 <=50mm，"
+            f"壁厚 min(1.6mm, 换热管厚)（7.8.3.3）；"
+            f"落地时按正式程序做硬干涉检查：挡管圆心到换热管圆心须 > 直径 do={do:g}mm，"
+            f"间距不足（如 do={do:g}/S={pitch:g} 时隔板槽两侧仅约 {pitch/2:g}mm）就不绘制，"
+            f"不强行凑数。"
+        )
 
     # --- 中间挡板（仅 U 形管 + 多程，短路宽度较大）---
     is_u = str(product_type or "").strip().upper() in {"AEU", "BEU", "AKU", "BKU"}

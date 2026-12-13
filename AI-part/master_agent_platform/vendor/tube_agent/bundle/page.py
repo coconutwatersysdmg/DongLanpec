@@ -3215,13 +3215,59 @@ class TubeLayoutPage(QWidget):
         return len(placed)
 
 
-    def place_bypasses(self, count: int) -> int:
-        """旁路挡板：每个参照管沿折流板切口方向一块，从管伸到壳体内壁。"""
+    def _bypass_ref_centers(self, pool, count: int) -> list[tuple[float, float]]:
+        """旁路挡板参照管：正式程序要求“宜设在折流板切口之间”。
+
+        正式程序 `side_dangban.is_outside_baffle_cut`（My_Piping.py:39819）：
+        · 水平切口：|y| > |切口弦| 算落在切口缺口区，弹窗提示应改到切口之间；
+        · 垂直切口：|x| > |切口弦| 同理。
+        也就是说参照管必须落在折流板实体覆盖的一侧（切口之间），不能选到
+        上下/左右被切掉的弓形缺口里。平台以前用 near_shell 取最外圈整圈，
+        正好把上下缺口区的管也选进去，蓝板画在了壳体两端——不对。
+
+        这里复用 `baffle_chord_specs`（和画面黄线完全同一条切口弦）筛出切口
+        之间的管，再在其中按“最靠壳壁”取 count 根；没有切口线信息时退回
+        原来的 near_shell 选法，不改变无折流板信息时的行为。
+        """
         from .placement import pick_centers
 
+        pool = [(float(c[0]), float(c[1])) for c in pool]
+        if not pool:
+            return []
+        radius = (
+            self.result.baffle_r if self.result and self.result.baffle_r > 0
+            else self._shell_inner_radius()
+        )
+        specs = baffle_chord_specs(self.parameters, radius)
+        if not specs:
+            return pick_centers(pool, count, "near_shell")
+        orientation = specs[0]["orientation"]
+        levels = sorted({abs(float(s["level"])) for s in specs}, reverse=True)
+        if not levels:
+            return pick_centers(pool, count, "near_shell")
+        # 切口弦把圆分成“缺口区（更靠外）”和“切口之间（更靠圆心）”两段。
+        # 水平切口取 |y| < 最外侧切口弦 的管在左右两端；垂直切口取 |x| < 弦 的上下两端。
+        if orientation == "horizontal":
+            level = levels[0]
+            # 水平切口：板贴左右壳壁、沿水平方向伸入，参照管取中间带里 |x| 最大的
+            inside = [c for c in pool if abs(c[1]) < level - 1e-6]
+            if not inside:
+                return pick_centers(pool, count, "near_shell")
+            inside.sort(key=lambda c: (-abs(c[0]), abs(c[1])))
+            return inside[: max(1, count)]
+        # 垂直切口：板贴上下壳壁、沿竖直方向伸入，参照管取中间带里 |y| 最大的
+        level = levels[0]
+        inside = [c for c in pool if abs(c[0]) < level - 1e-6]
+        if not inside:
+            return pick_centers(pool, count, "near_shell")
+        inside.sort(key=lambda c: (-abs(c[1]), abs(c[0])))
+        return inside[: max(1, count)]
+
+    def place_bypasses(self, count: int) -> int:
+        """旁路挡板：每个参照管沿折流板切口方向一块，从管伸到壳体内壁。"""
         if self.result is None or count <= 0:
             return 0
-        picked = pick_centers(self.current_centers(), count, "near_shell")
+        picked = self._bypass_ref_centers(self.current_centers(), count)
         self._push_undo()
         for center in picked:
             self.components.append(dict(self._bypass_geometry(center), kind="bypass"))
@@ -3381,12 +3427,18 @@ class TubeLayoutPage(QWidget):
         if kind in {"center_baffle", "block_tube"}:
             pairs = [p for p in self._groove_pairs() if p[0] in pool and p[1] in pool]
             if kind == "block_tube":
-                # 正好跨在圆心上的那对，挡管会落到 (0,0)（没有可替换的管孔），跳过
+                # 正式程序硬约束（validate_center_dangguan_placement）：挡管落点
+                # 到任一换热管圆心的距离必须 > 直径 do；不满足就是“间距不够画不了”，
+                # 跳过。do=25/S=32 的隔板槽两侧只有 ~16mm，天然全部干涉 → 不画。
                 usable = []
+                placed: list[tuple] = []
                 for one in pairs:
                     point, error = self._block_tube_point(one)
                     if error or (abs(point[0]) < 1e-6 and abs(point[1]) < 1e-6):
                         continue
+                    if self._block_tube_interferes(point, placed, pool):
+                        continue
+                    placed.append(tuple(point))
                     usable.append(one)
                 pairs = usable
             if item.region in {"top", "bottom", "left", "right"}:
@@ -3413,10 +3465,10 @@ class TubeLayoutPage(QWidget):
             out["tubes"] = [c for pair in out["pairs"] for c in pair]
             return out
 
-        # 旁路挡板：每个参照管各 1 块
+        # 旁路挡板：每个参照管各 1 块；参照管须落在折流板切口之间
+        # （正式程序 is_outside_baffle_cut 的约束），不再取含上下缺口区的 near_shell 整圈。
         if kind == "bypass":
-            region = "near_shell" if item.region in {"uniform", "any"} else item.region
-            out["tubes"] = pick_centers(pool, item.count, region)
+            out["tubes"] = self._bypass_ref_centers(pool, item.count)
             return out
 
         out["tubes"] = pick_centers(pool, item.count, item.region)
@@ -3840,6 +3892,41 @@ class TubeLayoutPage(QWidget):
         ratio = (0.0 - x1) / (x2 - x1)
         return (0.0, y1 + (y2 - y1) * ratio), None
 
+    def _block_tube_interferes(self, point, placed=None, pool=None) -> bool:
+        """中间挡管落点的硬干涉检查，复刻正式程序
+        `validate_center_dangguan_placement`（My_Piping.py:28344）与
+        `_center_dangguan_interferes_with_tubes`（:28296）。
+
+        正式程序两条硬规则（不满足就不画、弹“无法添加中间挡管”）：
+        · 挡管圆心到任一换热管圆心距离必须 > 直径 D = 2r = 换热管外径 do；
+        · 挡管与已有挡管的圆心距也必须 > D。
+
+        这两条正是用户说的“分程隔板两侧的间距根本没法画中间挡管”：
+        do=25、S=32 时隔板两侧第一排管离槽轴线只有 ~16mm < 25mm，
+        落在槽线上的挡管必然与相邻换热管干涉，正式程序因此画不出来。
+        平台以前无视干涉硬画紫圈，这里补上同一道检查。
+        """
+        try:
+            x, y = float(point[0]), float(point[1])
+        except (TypeError, ValueError, IndexError):
+            return True
+        D = self._float("换热管外径 do") or 25.0
+        if D <= 0:
+            return True
+        d2 = D * D
+        centers = [tuple(c) for c in (self.current_centers() if pool is None else pool)]
+        for tx, ty in centers:
+            dx = float(tx) - x
+            dy = float(ty) - y
+            if dx * dx + dy * dy <= d2:
+                return True
+        for other in placed or []:
+            dx = float(other[0]) - x
+            dy = float(other[1]) - y
+            if dx * dx + dy * dy <= d2:
+                return True
+        return False
+
     def _center_baffle_check(self, pair):
         """中间挡板参照管校验（照抄 `center_dangban.check_partition_side_for_two`）。
 
@@ -4197,7 +4284,10 @@ class TubeLayoutPage(QWidget):
         x, y = float(center[0]), float(center[1])
         source = pool if pool is not None else self.selectable_centers()
         pool = [(float(c[0]), float(c[1])) for c in source] or [(x, y)]
-        vertical = "竖直" in (self._param_text("折流板切口方向") or "")
+        # 参数值是"水平上下"/"垂直左右"，要和 baffle_chord_specs 的 orientation 对齐：
+        # 水平上下切口 → 板贴左右壳壁水平伸入（horizontal）；垂直左右 → 上下竖直伸入。
+        cut_dir = (self._param_text("折流板切口方向") or "").strip()
+        vertical = cut_dir in {"垂直左右", "垂直", "vertical"}
 
         if vertical:
             column = [c for c in pool if abs(c[0] - x) < 1e-6]
@@ -4520,6 +4610,9 @@ class TubeLayoutPage(QWidget):
             # 6) 中间挡管：2 个参照管 → 挡管落在连线与隔板槽轴线的交点上
             if kind == "block_tube":
                 pairs = self._resolve_item(item, pool)["pairs"]
+                placed_cdg: list[tuple] = [
+                    tuple(c["center"]) for c in self.components if c.get("kind") == "block_tube"
+                ]
                 for pair in pairs:
                     center, error = self._block_tube_point(pair)
                     if error:
@@ -4529,8 +4622,16 @@ class TubeLayoutPage(QWidget):
                     if abs(center[0]) < 1e-6 and abs(center[1]) < 1e-6:
                         # 正式程序同样跳过落到圆心的挡管（没有可替换的管孔）
                         continue
+                    # 正式程序硬干涉检查：挡管圆心到换热管圆心须 > 直径 do。
+                    # 间距不够（如 do=25/S=32 的隔板槽两侧 ~16mm）时正式程序
+                    # 报“中间挡管与换热管干涉，无法添加”，这里同样跳过、不画。
+                    if self._block_tube_interferes(center, placed_cdg, pool):
+                        row["skipped"] += 1
+                        row["detail"] = "与换热管/已有挡管干涉（圆心距未超过挡管直径），正式程序不绘制"
+                        continue
                     self.removed.add(center)
                     self.components.append({"kind": "block_tube", "center": center})
+                    placed_cdg.append(tuple(center))
                     used.update(pair)
                     row["placed"] += 1
                 row["skipped"] = max(item.count - row["placed"], 0)
