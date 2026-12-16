@@ -74,6 +74,10 @@ def on_side_block_click(self):
     )
     import math
 
+    # 修复：ClickableRectItem 由延迟导入函数提供，模块作用域没有该名字。
+    # 先取一次类引用，避免下面 isinstance(..., ClickableRectItem) 抛 NameError。
+    ClickableRectItem = _get_clickable_rect_item()
+
     # 检查是否选择了参考换热管
     if not hasattr(self, "selected_centers") or not self.selected_centers:
         QMessageBox.warning(self, "未选择换热管", "请先选择满足要求的换热管！")
@@ -1058,28 +1062,16 @@ def build_side_dangban(self, selected_centers, block_length, block_height):
             # 右挡板：左上角X = 右侧边界（max_x） - 挡板长度，确保右边缘与折流板圆右侧对齐
             right_rect_x = max_x - float(block_length)
 
-            # 修正2：挡板高度取用户输入与折流板圆当前Y坐标高度的最小值（避免超出圆）
+            # 厚度(矩形宽/垂直方向尺寸)直接采用用户输入值，不再按所在行圆弦长裁剪
             try:
                 _block_h = float(block_height)
             except Exception:
                 continue
-            max_block_height = 2 * math.sqrt(
-                _val
-            )  # 折流板圆当前Y坐标的高度（上下边界距离）
-            actual_block_height = min(_block_h, max_block_height)
-            # 当输入厚度超过几何上限时打印调试信息，方便判断为什么看起来“没变细/没变粗”
-            if _block_h > max_block_height + 1e-6:
-                try:
-                    print(
-                        f"[旁路挡板-成对水平] 输入厚度 {_block_h:.2f} 大于该位置几何上限 {max_block_height:.2f}，实际采用 {actual_block_height:.2f}"
-                    )
-                except Exception:
-                    pass
+            actual_block_height = _block_h
             if actual_block_height <= 0:
                 continue
-            # 为了在视图中更明显地看到厚度变化，这里对显示高度做一个放大系数
-            display_scale = 3.0
-            display_height = actual_block_height * display_scale
+            # 显示高度 = 实际厚度，不再做倍数放大
+            display_height = actual_block_height
             # 挡板Y坐标：居中对齐（以当前行y为中心）
             rect_y = y - display_height / 2
 
@@ -1318,19 +1310,8 @@ def build_single_side_dangban(self, selected_centers, block_length, block_height
                 # 右挡板：左上角X = 右侧边界（max_x） - 挡板长度，确保右边缘与折流板圆右侧对齐
                 rect_x = max_x - float(block_length)
 
-            # 挡板高度取用户输入与折流板圆当前Y坐标高度的最小值（避免超出圆）
-            max_block_height = 2 * math.sqrt(
-                max(R_baffle ** 2 - y ** 2, 0.0)
-            )  # 折流板圆当前Y坐标的高度（上下边界距离）
-            actual_block_height = min(block_height, max_block_height)
-            # 当输入厚度超过几何上限时打印调试信息，方便判B：点旁路挡板按钮弹出窗口，在窗口里改厚度再点确定？断为什么看起来“没变细/没变粗”
-            try:
-                if block_height > max_block_height + 1e-6:
-                    print(
-                        f"[旁路挡板-水平单侧] 输入厚度 {float(block_height):.2f} 大于该位置几何上限 {max_block_height:.2f}，实际采用 {actual_block_height:.2f}"
-                    )
-            except Exception:
-                pass
+            # 厚度(矩形宽/垂直方向尺寸)直接采用用户输入值，不再按所在行圆弦长裁剪
+            actual_block_height = block_height
             # 挡板Y坐标：居中对齐（以当前行y为中心）
             rect_y = y - actual_block_height / 2
 
@@ -1599,10 +1580,8 @@ def build_single_side_dangban_vertical(
             except Exception:
                 continue
 
-            max_block_width = 2 * math.sqrt(
-                _val
-            )  # 折流板圆当前X坐标的宽度（左右边界距离）
-            actual_block_width = min(_block_h, max_block_width)
+            # 厚度(矩形宽/垂直方向的水平尺寸)直接采用用户输入值，不再按所在列圆弦长裁剪
+            actual_block_width = _block_h
             if actual_block_width <= 0:
                 continue
             # 挡板X坐标：居中对齐（以当前列x为中心）
@@ -1860,11 +1839,8 @@ def build_side_dangban_vertical(self, selected_centers, block_length, block_heig
             # 下挡板：左上角Y = 下侧边界（min_y），确保下边缘与折流板圆下侧对齐
             bottom_rect_y = min_y
 
-            # 修正2：挡板宽度取用户输入与折流板圆当前X坐标宽度的最小值（避免超出圆）
-            max_block_width = 2 * math.sqrt(
-                R_baffle ** 2 - x ** 2
-            )  # 折流板圆当前X坐标的宽度（左右边界距离）
-            actual_block_width = min(block_height, max_block_width)
+            # 厚度(矩形宽/垂直方向的水平尺寸)直接采用用户输入值，不再按所在列圆弦长裁剪
+            actual_block_width = float(block_height)
             # 挡板X坐标：居中对齐（以当前列x为中心）
             rect_x = x - actual_block_width / 2
 
@@ -1969,6 +1945,8 @@ def build_side_dangban_vertical(self, selected_centers, block_length, block_heig
 def delete_selected_side_blocks(self):
     self.operation_order += 1
     """删除选中的旁路挡板，支持对称模式下删除所有相关挡板"""
+    # 修复：模块作用域没有 ClickableRectItem，先取一次类引用
+    ClickableRectItem = _get_clickable_rect_item()
     try:
         if (
                 not hasattr(self, "selected_side_blocks")
@@ -2194,6 +2172,8 @@ def delete_selected_side_blocks(self):
 
 def edit_side_block(self, block_item):
     self.operation_order += 1
+    # 修复：模块作用域没有 ClickableRectItem，先取一次类引用
+    ClickableRectItem = _get_clickable_rect_item()
     from PyQt5.QtWidgets import (
         QVBoxLayout,
         QHBoxLayout,
