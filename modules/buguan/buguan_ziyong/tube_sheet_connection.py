@@ -19,6 +19,17 @@ NEIKONGHAN_PARAM_NAME = "内孔焊焊接接头系数φ"
 NEIKONGHAN_FACTOR_OPTIONS = ("1.0", "0.85", "0.7")
 NEIKONGHAN_FACTOR_DEFAULT = "0.85"
 
+# 管板覆层厚度联动：管板连接节点 J ↔ 元件定义「固定管板 / 管程侧覆层厚度」
+# 元件库管板连接表里 J 存在多种写法（含历史错别字），统一在此登记。
+CLADDING_J_PARAM_NAMES = (
+    "管板管程侧覆层厚度 J",
+    "管板管程侧覆层厚度J",
+    "管程管程侧覆层厚度 J",
+    "管程管程侧覆层厚度J",
+)
+CLADDING_THICKNESS_ELEMENT = "固定管板"
+CLADDING_THICKNESS_PARAM = "管程侧覆层厚度"
+
 WELD_FORM_CONN_TYPE = "强度焊接的焊缝形式"
 WELD_FORM_L_PARAM = "焊脚高度 l"
 WELD_FORM_LF = "外焊缝焊脚高度 l_f"
@@ -52,6 +63,14 @@ def normalize_tube_conn_param_name(param_name):
         return param_name
     name = str(param_name).strip()
     return _TUBE_CONN_PARAM_NAME_ALIASES.get(name, name)
+
+
+def is_cladding_j_param(param_name):
+    """判断管板连接参数名是否为「管板管程侧覆层厚度 J」（兼容历史错别字写法）。"""
+    if param_name is None:
+        return False
+    name = str(param_name).strip().replace(" ", "")
+    return name in ("管板管程侧覆层厚度J", "管程管程侧覆层厚度J")
 
 
 def format_param_name_html(param_name):
@@ -347,6 +366,111 @@ class TubeSheetConnectionPage(QWidget):
                 conn.close()
             except Exception:
                 pass
+
+    def _get_fixed_tubesheet_cladding_thickness(self, product_id=None):
+        """
+        从元件附加参数表读取固定管板「管程侧覆层厚度」，用于管板连接节点 J 的正向联动。
+        返回字符串值；查不到返回 None。
+        """
+        pid = product_id if product_id is not None else self.get_product_id()
+        if not pid:
+            return None
+
+        conn = create_product_connection()
+        if not conn:
+            return None
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT 参数值
+                    FROM 产品设计活动表_元件附加参数表
+                    WHERE 产品ID = %s
+                      AND 元件名称 = %s
+                      AND 参数名称 = %s
+                    LIMIT 1
+                    """,
+                    (pid, CLADDING_THICKNESS_ELEMENT, CLADDING_THICKNESS_PARAM),
+                )
+                row = cur.fetchone()
+            if not row:
+                return None
+            value = row.get("参数值") if isinstance(row, dict) else row[0]
+            value = str(value).strip() if value is not None else ""
+            return value or None
+        except Exception as e:
+            print(f"[tube_sheet_connection] 读取管程侧覆层厚度失败: {e}")
+            return None
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _write_fixed_tubesheet_cladding_thickness(self, thickness, product_id=None):
+        """
+        将管板连接节点 J 的值写回元件附加参数表「固定管板 / 管程侧覆层厚度」，
+        实现管束→元件的反向联动。只更新已存在的参数行，不裸插孤儿行。
+        """
+        pid = product_id if product_id is not None else self.get_product_id()
+        if not pid:
+            return False
+
+        value = str(thickness).strip() if thickness is not None else ""
+        if value == "":
+            return False
+
+        conn = create_product_connection()
+        if not conn:
+            return False
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE 产品设计活动表_元件附加参数表
+                    SET 参数值 = %s
+                    WHERE 产品ID = %s
+                      AND 元件名称 = %s
+                      AND 参数名称 = %s
+                    """,
+                    (value, pid, CLADDING_THICKNESS_ELEMENT, CLADDING_THICKNESS_PARAM),
+                )
+                affected = cur.rowcount
+            conn.commit()
+            print(
+                f"[tube_sheet_connection] 回写管程侧覆层厚度={value!r}, "
+                f"影响行数={affected}"
+            )
+            return affected > 0
+        except Exception as e:
+            print(f"[tube_sheet_connection] 回写管程侧覆层厚度失败: {e}")
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            return False
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _apply_cladding_thickness_to_params(self, params, product_id=None):
+        """正向联动：参数表含 J 时，用元件定义覆层厚度覆盖（有覆层节点类型1）。"""
+        if not params:
+            return params
+        if not any(is_cladding_j_param(p.get("name")) for p in params):
+            return params
+        thickness = self._get_fixed_tubesheet_cladding_thickness(product_id)
+        if thickness is None:
+            return params
+        for p in params:
+            if is_cladding_j_param(p.get("name")):
+                p["value"] = thickness
+                print(
+                    f"[tube_sheet_connection] 正向联动 J ← 元件管程侧覆层厚度={thickness!r}"
+                )
+        return params
 
     def _apply_default_connection_by_cladding(self, product_id=None):
         """
@@ -847,6 +971,8 @@ class TubeSheetConnectionPage(QWidget):
         tube_type = label.tube_sheet_type
         print(f"[调试] 点击图片 - 连接方式: {conn_type}, 管板类型: {tube_type}")
         params = self.get_parameters_by_type(conn_type, tube_type)
+        # 正向联动：有覆层节点(类型1)的 J 用元件定义覆层厚度覆盖
+        params = self._apply_cladding_thickness_to_params(params)
 
         # 设置表格行数
         self.param_table.setRowCount(len(params))
@@ -990,6 +1116,10 @@ class TubeSheetConnectionPage(QWidget):
                 break
 
         self.update_param_value(param_name, param_value)
+
+        # 反向联动：管板管程侧覆层厚度 J → 元件定义「固定管板/管程侧覆层厚度」
+        if is_cladding_j_param(param_name) and str(param_value).strip() != "":
+            self._write_fixed_tubesheet_cladding_thickness(param_value)
 
         # 强度焊接焊缝形式 e：l_f 必须 < δ_t，否则提示并回滚
         if self._is_weld_form_selected():

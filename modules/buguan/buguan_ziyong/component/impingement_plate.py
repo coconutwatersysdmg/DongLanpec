@@ -1006,7 +1006,37 @@ def on_dangban_click(self):
     if not self.setup_dangban_parameters(baffle_params_list):
         return
 
-    # 注意：弹窗参数仅用于绘制防冲板，不更新参数表（参数表的值保持不变）
+    # 同步回写参数表中的所有防冲板参数：新建布置弹窗与 edit_baffle 行为对齐，
+    # 否则弹窗里改的值只用于绘制、不进参数表，保存时被参数表旧值覆盖（元件↔管束联动失效）。
+    try:
+        writeback_names = [
+            "防冲板形式",
+            "放置位置",
+            "防冲板厚度",
+            "防冲板折边角度",
+            "防冲板宽度",
+            "防冲板方位角",
+            "至圆筒内壁距离",
+        ]
+        for row in range(self.param_table.rowCount()):
+            name_item = self.param_table.item(row, 1)
+            if not name_item:
+                continue
+            pname = name_item.text()
+            if pname in writeback_names:
+                val_text = current_params.get(pname, "")
+                cell_widget = self.param_table.cellWidget(row, 2)
+                if isinstance(cell_widget, QComboBox):
+                    try:
+                        cell_widget.setCurrentText(val_text)
+                    except Exception:
+                        pass
+                else:
+                    value_item = self.param_table.item(row, 2)
+                    if value_item:
+                        value_item.setText(val_text)
+    except Exception:
+        pass
 
     # 获取换热管相关参数（传递给构建函数）（原有逻辑保留）
     tube_outer_diameter = None
