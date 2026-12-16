@@ -764,6 +764,61 @@ def edit_screw_ring_params_dialog(self, screw_ring_id=None):
     dlg.exec_()
 
 
+def _screw_ring_inner_radius_for_angles(self, screw_diameter, angles_deg):
+    """
+    按当前换热管阵，计算一组方位角上不与换热管重合所需的最小中心距。
+
+    每个角度单独算：把管心投影到螺钉方向 u 及其垂直方向 v，
+    对每根管求“沿 u 退到与螺钉圆相切”的距离 p + sqrt(R²-q²)，取最大。
+    R = 换热管外径/2 + 螺钉半径；q 为侧向偏移，|q| >= R 的管不会干涉。
+    多个角度共用同一个中心距，所以最终取所有角度的最大值。
+    """
+    import math
+
+    try:
+        screw_d = float(screw_diameter)
+    except (TypeError, ValueError):
+        screw_d = 20.0
+    r_screw = screw_d / 2.0
+
+    do_value = None
+    try:
+        do_str = self.get_tube_do() if hasattr(self, "get_tube_do") else None
+        do_value = float(do_str)
+    except (TypeError, ValueError):
+        do_value = None
+    r_tube = do_value / 2.0 if do_value is not None and do_value > 0 else 0.0
+
+    tubes = list(getattr(self, "current_centers", []) or [])
+    total_r = r_tube + r_screw
+    result = 0.0
+
+    for angle in angles_deg or []:
+        try:
+            a = math.radians(float(angle))
+        except (TypeError, ValueError):
+            continue
+        # 与 build_screw_ring 一致：0° 在上方(-y)，90° 在右方(+x)
+        ux, uy = math.sin(a), -math.cos(a)
+        vx, vy = -uy, ux
+        per_angle = 0.0
+        for tube in tubes:
+            try:
+                fx, fy = float(tube[0]), float(tube[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            p = fx * ux + fy * uy
+            q = fx * vx + fy * vy
+            if total_r <= 0 or abs(q) >= total_r:
+                continue
+            candidate = p + math.sqrt(max(0.0, total_r * total_r - q * q))
+            if candidate > per_angle:
+                per_angle = candidate
+        if per_angle > result:
+            result = per_angle
+    return result
+
+
 # TODO on_screw_ring_click — 吊环螺钉按钮
 def on_screw_ring_click(self):
     """创建吊环螺钉参数设置弹窗，从参数表获取初始值并关联更新"""
@@ -1165,7 +1220,7 @@ def on_screw_ring_click(self):
     distance_layout = QHBoxLayout()
     distance_label = QLabel("吊环螺钉孔中心距:")
     self.center_distance_input = QLineEdit(
-        str(params["吊环螺钉孔中心距"]["default"])
+        f"{float(params['吊环螺钉孔中心距']['default']):.2f}"
     )
     distance_layout.addWidget(distance_label)
     distance_layout.addWidget(self.center_distance_input)
@@ -1244,11 +1299,25 @@ def on_screw_ring_click(self):
             return None
         return None
 
-    # 计算孔中心距合法范围：锚定布管限定圆 DL 外侧、管板外缘（公称直径 DN）内侧
+    # 读取弹窗里本次要布置的全部方位角（起始角 + 等分步长）
+    def get_screw_angles():
+        try:
+            start_angle = float(self.start_angle_input.text())
+            count = int(self.count_input.text())
+            if count <= 0:
+                return []
+            step = 360.0 / count
+            return [start_angle + i * step for i in range(count)]
+        except (TypeError, ValueError):
+            return []
+
+    # 计算孔中心距合法范围：内侧按当前换热管阵（方向相关），外侧按 DN 外圆
     def get_screw_distance_range():
-        """返回 (min_d, max_d)：螺钉圆完整落在布管限定圆之外的无管环带内。
-        下限 = DL/2 + 螺钉半径；上限 = DN/2 - 螺钉半径（DN 缺失时回退 Dit）。
-        DL 读不到时返回 (None, None)，调用方维持原口径。"""
+        """返回 (min_d, max_d)：
+        min_d = 当前换热管在螺钉方向上“最多相切”的最小中心距；
+        max_d = DN/2 - 螺钉半径（DN 缺失时回退 Dit），保证不越出外圆。
+        min_d > max_d 时调用方必须提示无解，不得抬高上限。
+        """
         screw_diameter = parse_screw_spec(
             self.spec_input.currentText().strip()
         )
@@ -1256,19 +1325,15 @@ def on_screw_ring_click(self):
             screw_diameter = 20.0
         half_screw = screw_diameter / 2.0
 
-        dl_value = get_param_value_by_name("布管限定圆 DL")
-        if dl_value is None or dl_value <= 0:
-            return None, None
+        min_d = _screw_ring_inner_radius_for_angles(
+            self, screw_diameter, get_screw_angles()
+        )
 
-        min_d = dl_value / 2.0 + half_screw
         dn_value = get_param_value_by_name("公称直径 DN")
         dit_value = get_dit_value()
         outer = dn_value if (dn_value and dn_value > 0) else dit_value
         if outer and outer > 0:
             max_d = outer / 2.0 - half_screw
-            # 环带过窄时至少留出一个螺钉直径的余量，避免区间为空
-            if max_d <= min_d:
-                max_d = min_d + screw_diameter
         else:
             max_d = None
         return min_d, max_d
@@ -1282,20 +1347,15 @@ def on_screw_ring_click(self):
             return float(match.group(1))
         return None
 
-    # 按布管限定圆/管板外缘给出合法中心距建议值（落在 [min, max) 内）
+    # 按当前管阵/DN外圆给出合法中心距建议值；无解时返回 None
     def recommended_center_distance(preferred=None):
         min_d, max_d = get_screw_distance_range()
         if min_d is None:
-            # 旧口径兜底：DL 未配置时退回螺钉直径~Dit/2
-            spec_text = self.spec_input.currentText().strip()
-            screw_diameter = parse_screw_spec(spec_text) or 20.0
-            min_d = float(screw_diameter)
-            dit_value = get_dit_value()
-            max_d = None
-            if dit_value is not None and dit_value > 0:
-                max_d = dit_value / 2.0 - screw_diameter / 2.0
+            return None
+        if max_d is not None and min_d > max_d + 1e-6:
+            return None
 
-        # 默认取 布管限定圆外侧 与 管板外缘 的中间值
+        eps = 1e-6
         candidates = []
         mid = (min_d + max_d) * 0.5 if max_d is not None else min_d
         candidates.append(mid)
@@ -1310,9 +1370,9 @@ def on_screw_ring_click(self):
             pass
 
         for cand in candidates:
-            if cand >= min_d and (max_d is None or cand < max_d):
+            if cand >= min_d - eps and (max_d is None or cand <= max_d + eps):
                 return cand
-        return min_d
+        return max(min_d, 0.0)
 
     # 打开弹窗时若初值仍不合法（如参数表曾写入超大值），钳到合法区间
     try:
@@ -1320,13 +1380,14 @@ def on_screw_ring_click(self):
     except (TypeError, ValueError):
         _init_dist = 0.0
     _safe_dist = recommended_center_distance(_init_dist)
-    if abs(_safe_dist - _init_dist) > 1e-9:
+    if _safe_dist is not None and abs(_safe_dist - _init_dist) > 1e-9:
+        _safe_dist = round(_safe_dist, 2)
         params["吊环螺钉孔中心距"]["default"] = _safe_dist
-        self.center_distance_input.setText(str(_safe_dist))
+        self.center_distance_input.setText(f"{_safe_dist:.2f}")
 
     # 更新最大中心距提示（黑字）
     def update_max_distance_hint():
-        """根据布管限定圆 DL 和管板外缘 DN，在对话框中用黑字提示合法中心距范围"""
+        """按当前换热管阵（方向相关）和 DN 外圆提示合法中心距范围。"""
         try:
             min_distance, max_distance = get_screw_distance_range()
             if min_distance is None:
@@ -1334,12 +1395,20 @@ def on_screw_ring_click(self):
                 warning_label.setText("")
                 return
 
+            if max_distance is not None and min_distance > max_distance + 1e-6:
+                warning_label.setStyleSheet("color: red;")
+                warning_label.setText(
+                    f"当前参数无可行位置：避开换热管需 ≥ {min_distance:.2f} mm，"
+                    f"DN 外圆最多 {max_distance:.2f} mm；"
+                    f"请减小螺钉规格/数量或调整布管与公称直径。"
+                )
+                return
+
             warning_label.setStyleSheet("color: black;")
             warning_label.setText(
                 f"吊环螺钉中心距范围：{min_distance:.2f} ~ {max_distance:.2f} mm"
-                f"（布管限定圆外侧，不含上限）"
                 if max_distance is not None
-                else f"吊环螺钉中心距 ≥ {min_distance:.2f} mm（布管限定圆外侧）"
+                else f"吊环螺钉中心距 ≥ {min_distance:.2f} mm"
             )
         except Exception:
             warning_label.setStyleSheet("color: black;")
@@ -1366,14 +1435,24 @@ def on_screw_ring_click(self):
         if min_distance is None:
             return True, ""
 
-        if center_distance < min_distance:
+        eps = 1e-6
+        if max_distance is not None and min_distance > max_distance + eps:
             return False, (
-                f"吊环螺钉中心距最小为{min_distance:.2f} mm"
-                f"（须在布管限定圆外侧），请修改！"
+                f"当前参数无可行位置：避开换热管需 ≥ {min_distance:.2f} mm，"
+                f"DN外圆最多 {max_distance:.2f} mm，请修改规格/数量或布管！"
             )
 
-        if max_distance is not None and center_distance >= max_distance:
-            return False, f"吊环螺钉中心距最大为{max_distance:.2f} mm，请修改！"
+        if center_distance < min_distance - eps:
+            return False, (
+                f"吊环螺钉中心距最小为{min_distance:.2f} mm"
+                f"（须避开当前换热管，最多相切），请修改！"
+            )
+
+        if max_distance is not None and center_distance > max_distance + eps:
+            return False, (
+                f"吊环螺钉中心距最大为{max_distance:.2f} mm"
+                f"（不得超出DN外圆），请修改！"
+            )
 
         return True, ""
 
@@ -1407,14 +1486,25 @@ def on_screw_ring_click(self):
         is_valid, error_msg = validate_distance_only()
         if not is_valid:
             safe = recommended_center_distance()
+            if safe is None:
+                # 无解时不要乱写输入值，红字提示由 update_max_distance_hint 给出
+                warning_label.setStyleSheet("color: red;")
+                warning_label.setText(error_msg)
+                return
+            safe = round(safe, 2)
             params["吊环螺钉孔中心距"]["default"] = safe
-            self.center_distance_input.setText(str(safe))
+            self.center_distance_input.setText(f"{safe:.2f}")
             update_max_distance_hint()
-    
+
     # 绑定事件
     self.start_angle_input.editingFinished.connect(on_angle_editing_finished)
     self.center_distance_input.editingFinished.connect(on_distance_editing_finished)
     self.spec_input.currentTextChanged.connect(on_spec_changed)
+    try:
+        # 数量/起始角变化也会改变方向相关的下限
+        self.count_input.editingFinished.connect(update_max_distance_hint)
+    except Exception:
+        pass
 
     # 确定按钮点击事件
     def on_confirm_screw():
@@ -1508,7 +1598,7 @@ def on_screw_ring_click(self):
             if params["吊环螺钉孔中心距"]["row"] != -1:
                 row = params["吊环螺钉孔中心距"]["row"]
                 value = float(self.center_distance_input.text())
-                update_param_cell(row, str(value))
+                update_param_cell(row, f"{value:.2f}")
 
             # 更新吊环螺钉数量
             if params["吊环螺钉数量"]["row"] != -1:
@@ -1714,7 +1804,7 @@ def is_screw_ring_clear(self, cx, cy, ring_diameter) -> bool:
     - self.lagan_info（拉杆/相关元件圆心，绝对坐标）
     - 自由拉杆（build_free_form_lagan 构建的红色实心圆；坐标来源 self.red_dangban 或场景图元）
     换热管直径均为“换热管外径 do”，从左侧参数表获取。
-    若与任意一圆相交/相切则认为干涉，返回 False；完全不干涉返回 True。
+    若与任意一圆相交则认为干涉，返回 False；相切视为恰好不重合，返回 True。
     """
     import math
 
@@ -1855,7 +1945,9 @@ def is_screw_ring_clear(self, cx, cy, ring_diameter) -> bool:
     if not centers:
         return True
 
-    min_dist_sq = (tube_radius + ring_radius) ** 2
+    min_dist = tube_radius + ring_radius
+    # 相切允许：只有真正重叠（距离小于半径和，留极小公差）才算干涉
+    min_dist_sq = max(0.0, min_dist - 1e-6) ** 2
 
     for (x, y) in centers:
         try:
@@ -1863,8 +1955,7 @@ def is_screw_ring_clear(self, cx, cy, ring_diameter) -> bool:
             dy = float(y) - float(cy)
         except (TypeError, ValueError):
             continue
-        if dx * dx + dy * dy <= min_dist_sq:
-            # 相交或相切均视为干涉
+        if dx * dx + dy * dy < min_dist_sq:
             return False
 
     return True
@@ -1910,11 +2001,155 @@ def clear_screw_ring_selection(self):
         self._set_screw_ring_selected(rid, False)
     self.selected_screw_ring_ids.clear()
 
+def _expand_screw_ring_ids_by_symmetry(self, ring_ids):
+    """
+    按“对称分布/管程联动”规则，把选中的吊环螺钉 ID 扩展到所有对称位置。
+
+    先尝试相对坐标链路（actual_to_selected_coords → _expand_centers_by_linkage →
+    selected_to_current_coords）；再按创建规则做绝对镜像兜底：对称开四象限，
+    对称关 + AEU/BEU/AKU/BKU 时 2 管程上下、4/6 管程左右。
+    最后按圆心绝对坐标匹配 screw_ring_dic 中其它螺钉的 ID。
+    """
+    result = list(ring_ids)
+    seen = set(result)
+    screw_dic = getattr(self, "screw_ring_dic", None) or {}
+    if not isinstance(screw_dic, dict) or not screw_dic:
+        return result
+
+    def key6(x, y):
+        return (round(float(x), 6), round(float(y), 6))
+
+    center_to_ids = {}
+    # 同一批创建（相同中心距+规格）的螺钉是一组对称分布，
+    # 4 颗时是 90° 旋转关系，单纯 x/y 镜像覆盖不到左右两颗。
+    group_to_ids = {}
+    for rid, rec in screw_dic.items():
+        if not isinstance(rec, dict):
+            continue
+        center = rec.get("center")
+        if isinstance(center, (list, tuple)) and len(center) == 2:
+            try:
+                k = key6(center[0], center[1])
+            except (TypeError, ValueError):
+                k = None
+            if k is not None:
+                center_to_ids.setdefault(k, []).append(rid)
+        try:
+            group_key = (
+                round(float(rec.get("distance")), 6),
+                round(float(rec.get("diameter")), 6),
+            )
+            group_to_ids.setdefault(group_key, []).append(rid)
+        except (TypeError, ValueError):
+            pass
+
+    def add_id(rid):
+        if rid not in seen:
+            seen.add(rid)
+            result.append(rid)
+
+    def add_center(x, y):
+        try:
+            k = key6(x, y)
+        except (TypeError, ValueError):
+            return
+        for rid in center_to_ids.get(k, []):
+            add_id(rid)
+
+    is_sym = bool(getattr(self, "isSymmetry", False))
+    tubeline = None
+    try:
+        if hasattr(self, "get_tube_pass_count"):
+            tubeline = self.get_tube_pass_count()
+    except Exception:
+        tubeline = None
+    heat_exchanger = getattr(self, "heat_exchanger", None)
+    u_types = ("AEU", "BEU", "AKU", "BKU")
+
+    for rid in list(ring_ids):
+        rec = screw_dic.get(rid)
+        center = rec.get("center") if isinstance(rec, dict) else None
+        if not (isinstance(center, (list, tuple)) and len(center) == 2):
+            continue
+        try:
+            cx, cy = float(center[0]), float(center[1])
+        except (TypeError, ValueError):
+            continue
+
+        # 对称分布开启时，同批（相同中心距+规格）的螺钉整组删除
+        if is_sym:
+            try:
+                group_key = (
+                    round(float(rec.get("distance")), 6),
+                    round(float(rec.get("diameter")), 6),
+                )
+                for sibling_id in group_to_ids.get(group_key, []):
+                    add_id(sibling_id)
+            except (TypeError, ValueError):
+                pass
+
+        # 1) 相对坐标联动（与换热管/拉杆的对称规则一致）
+        try:
+            rel = (
+                self.actual_to_selected_coords((cx, cy))
+                if hasattr(self, "actual_to_selected_coords")
+                else None
+            )
+            rel_list = []
+            if (
+                isinstance(rel, (list, tuple))
+                and len(rel) == 2
+                and all(isinstance(v, (int, float)) for v in rel)
+            ):
+                rel_list = [tuple(rel)]
+            elif isinstance(rel, list):
+                rel_list = [
+                    r
+                    for r in rel
+                    if isinstance(r, (list, tuple))
+                    and len(r) == 2
+                ]
+            if rel_list and hasattr(self, "_expand_centers_by_linkage"):
+                expanded_rel = self._expand_centers_by_linkage(rel_list)
+                abs_coords = (
+                    self.selected_to_current_coords(list(expanded_rel))
+                    if hasattr(self, "selected_to_current_coords")
+                    else []
+                )
+                for point in abs_coords or []:
+                    add_center(point[0], point[1])
+        except Exception as _e:
+            print(f"[expand_screw_ring] 相对坐标联动失败 id={rid}: {_e}")
+
+        # 2) 绝对镜像兜底（环心不在管格上时用）
+        targets = [(cx, cy)]
+        if is_sym:
+            targets.extend([(-cx, cy), (cx, -cy), (-cx, -cy)])
+        elif tubeline == "2" and heat_exchanger in u_types:
+            targets.append((cx, -cy))
+        elif tubeline in ("4", "6") and heat_exchanger in u_types:
+            targets.append((-cx, cy))
+        for x, y in targets:
+            add_center(x, y)
+
+    return result
+
+
 def delete_selected_screw_rings(self):
-    """删除已选中的吊环螺钉（图元+数据字典）"""
+    """删除已选中的吊环螺钉（图元+数据字典），对称分布时连带删除对称位置的螺钉。"""
     if not getattr(self, "selected_screw_ring_ids", None):
         return
     to_delete = list(self.selected_screw_ring_ids)
+    try:
+        expanded = _expand_screw_ring_ids_by_symmetry(self, to_delete)
+        if len(expanded) != len(to_delete):
+            print(
+                f"[delete_selected_screw_rings] 对称扩展 {len(to_delete)} -> {len(expanded)}"
+            )
+        to_delete = expanded
+    except Exception as _e:
+        print(f"[delete_selected_screw_rings] 对称扩展失败，仅删选中: {_e}")
+
     for rid in to_delete:
         rec = (
             self.screw_ring_dic.get(rid)
