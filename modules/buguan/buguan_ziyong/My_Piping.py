@@ -1012,30 +1012,38 @@ class ClickableCircleItem(QGraphicsEllipseItem):
                                         rel_list.append(tuple(r))
 
                     self.is_selected = not self.is_selected
-                    self.setPen(
-                        self.selected_pen if self.is_selected else self.original_pen
-                    )
-                    self.setBrush(
-                        self.selected_brush if self.is_selected else self.original_brush
-                    )
-
-                    # 防止旧版淡蓝 marker 覆盖普通拉杆本体，选中效果直接画在拉杆上。
-                    if hasattr(editor, "_remove_abs_selection_marker"):
-                        editor._remove_abs_selection_marker(cx, cy)
-
-                    cur = list(editor.selected_centers)
-                    if self.is_selected:
-                        if self not in editor.selected_lagans:
-                            editor.selected_lagans.append(self)
-                        for coord in rel_list:
-                            if coord not in cur:
-                                cur.append(coord)
+                    # 与框选共用同一套选中/取消逻辑，避免两处状态漂移
+                    if hasattr(editor, "_select_lagan_item") and hasattr(
+                            editor, "_deselect_lagan_item"
+                    ):
+                        if self.is_selected:
+                            editor._select_lagan_item(self, rel_list=rel_list)
+                        else:
+                            editor._deselect_lagan_item(self, rel_list=rel_list)
                     else:
-                        if self in editor.selected_lagans:
-                            editor.selected_lagans.remove(self)
-                        cur = [coord for coord in cur if coord not in rel_list]
-
-                    editor.selected_centers = cur
+                        # 回退：兼容非 TubeLayoutEditor 的 editor
+                        self.setPen(
+                            self.selected_pen if self.is_selected else self.original_pen
+                        )
+                        self.setBrush(
+                            self.selected_brush
+                            if self.is_selected
+                            else self.original_brush
+                        )
+                        if hasattr(editor, "_remove_abs_selection_marker"):
+                            editor._remove_abs_selection_marker(cx, cy)
+                        cur = list(editor.selected_centers)
+                        if self.is_selected:
+                            if self not in editor.selected_lagans:
+                                editor.selected_lagans.append(self)
+                            for coord in rel_list:
+                                if coord not in cur:
+                                    cur.append(coord)
+                        else:
+                            if self in editor.selected_lagans:
+                                editor.selected_lagans.remove(self)
+                            cur = [coord for coord in cur if coord not in rel_list]
+                        editor.selected_centers = cur
                     if self.is_selected and hasattr(
                             editor, "print_selected_circle_center"
                     ):
@@ -24716,6 +24724,86 @@ class TubeLayoutEditor(QMainWindow):
         except Exception:
             pass
 
+    def _select_lagan_item(self, item, rel_list=None):
+        """普通拉杆统一选中动作（单击/框选共用）：高亮 + selected_lagans + 参照坐标。"""
+        if item is None:
+            return False
+        try:
+            item.is_selected = True
+            if hasattr(item, "selected_pen"):
+                item.setPen(item.selected_pen)
+            if hasattr(item, "selected_brush"):
+                item.setBrush(item.selected_brush)
+
+            # 清掉同位置的淡蓝 marker，避免 z=25 的 marker 盖住拉杆金边
+            try:
+                c = item.mapToScene(item.rect().center())
+                if hasattr(self, "_remove_abs_selection_marker"):
+                    self._remove_abs_selection_marker(float(c.x()), float(c.y()))
+            except Exception:
+                pass
+
+            if not hasattr(self, "selected_lagans"):
+                self.selected_lagans = []
+            if item not in self.selected_lagans:
+                self.selected_lagans.append(item)
+
+            if rel_list is None:
+                rel = getattr(item, "original_selected_center", None)
+                rel_list = (
+                    [tuple(rel)]
+                    if isinstance(rel, (list, tuple)) and len(rel) == 2
+                    else []
+                )
+            if not hasattr(self, "selected_centers"):
+                self.selected_centers = []
+            for coord in rel_list:
+                if coord not in self.selected_centers:
+                    self.selected_centers.append(coord)
+            return True
+        except Exception as e:
+            print(f"[_select_lagan_item] 选中普通拉杆失败: {e}")
+            return False
+
+    def _deselect_lagan_item(self, item, rel_list=None):
+        """普通拉杆统一取消选中动作（单击/框选共用）。"""
+        if item is None:
+            return False
+        try:
+            item.is_selected = False
+            if hasattr(item, "original_pen"):
+                item.setPen(item.original_pen)
+            if hasattr(item, "original_brush"):
+                item.setBrush(item.original_brush)
+            item.update()
+
+            # 与单击路径一致：取消时也清掉同位置 marker
+            try:
+                c = item.mapToScene(item.rect().center())
+                if hasattr(self, "_remove_abs_selection_marker"):
+                    self._remove_abs_selection_marker(float(c.x()), float(c.y()))
+            except Exception:
+                pass
+
+            if hasattr(self, "selected_lagans") and item in self.selected_lagans:
+                self.selected_lagans.remove(item)
+
+            if rel_list is None:
+                rel = getattr(item, "original_selected_center", None)
+                rel_list = (
+                    [tuple(rel)]
+                    if isinstance(rel, (list, tuple)) and len(rel) == 2
+                    else []
+                )
+            if hasattr(self, "selected_centers"):
+                self.selected_centers = [
+                    coord for coord in self.selected_centers if coord not in rel_list
+                ]
+            return True
+        except Exception as e:
+            print(f"[_deselect_lagan_item] 取消选中普通拉杆失败: {e}")
+            return False
+
     def simulate_center_click(self, x, y):
         """模拟点击圆心，直接处理选中逻辑，不通过eventFilter"""
         # 临时设置鼠标坐标
@@ -30188,6 +30276,8 @@ class TubeLayoutEditor(QMainWindow):
             "旁路挡板宽度": "旁路挡板宽度",
             "防冲板折边角度": "防冲板折边角度",
             "防冲板形式": "防冲板形式",
+            "防冲板方位角": "防冲板方位角",
+            "至圆筒内壁距离": "至圆筒内壁距离",
             "放置位置": "放置位置",
             "防冲板厚度": "防冲板厚度",
             "防冲板宽度": "防冲板宽度",
@@ -30208,6 +30298,8 @@ class TubeLayoutEditor(QMainWindow):
             "旁路挡板厚度": None,
             "旁路挡板宽度": None,
             "防冲板形式": None,
+            "防冲板方位角": None,
+            "至圆筒内壁距离": None,
             "放置位置": None,
             "防冲板厚度": None,
             "防冲板折边角度": None,
@@ -33658,6 +33750,12 @@ class TubeLayoutEditor(QMainWindow):
     # 删除换热管
     def on_del_click(self):
         try:
+            # 快照换热管选中坐标：删除普通拉杆时会经 delete_huanreguan ->
+            # clear_selection_highlight 清空 self.selected_centers，
+            # 导致后面本该一起删的换热管被跳过。
+            selected_centers_snapshot = list(
+                getattr(self, "selected_centers", []) or []
+            )
             # self.clear_cross_pipe_lines()
             # 处理侧边块删除
             if hasattr(self, "selected_side_blocks") and self.selected_side_blocks:
@@ -33808,26 +33906,26 @@ class TubeLayoutEditor(QMainWindow):
             ):
                 self.delete_selected_center_dangban()
 
-            # 处理换热管删除
-            if hasattr(self, "selected_centers") and self.selected_centers:
+            # 处理换热管删除（用入口快照：删拉杆的流程会清空 self.selected_centers）
+            if selected_centers_snapshot:
                 if self.isSymmetry:
-                    selected_centers = list(self.judge_linkage(self.selected_centers))
+                    selected_centers = list(self.judge_linkage(selected_centers_snapshot))
                 else:
                     tubeline_num = self.get_tube_pass_count()
                     if tubeline_num == "2" and self.heat_exchanger in ["AEU", "BEU", "AKU", "BKU"]:
                         selected_centers = list(
-                            self.judge_linkage_x(self.selected_centers)
+                            self.judge_linkage_x(selected_centers_snapshot)
                         )
                     elif tubeline_num == "4" and self.heat_exchanger in ["AEU", "BEU", "AKU", "BKU"]:
                         selected_centers = list(
-                            self.judge_linkage_y(self.selected_centers)
+                            self.judge_linkage_y(selected_centers_snapshot)
                         )
                     elif tubeline_num == "6" and self.heat_exchanger in ["AEU", "BEU", "AKU", "BKU"]:
                         selected_centers = list(
-                            self.judge_linkage_y(self.selected_centers)
+                            self.judge_linkage_y(selected_centers_snapshot)
                         )
                     else:
-                        selected_centers = list(self.selected_centers)
+                        selected_centers = list(selected_centers_snapshot)
 
                 cross_line_nos_to_reset = set()
                 try:
@@ -42000,6 +42098,21 @@ class TubeLayoutEditor(QMainWindow):
                                 unique.append(lb)
                         new_labels = unique
 
+                    # 收集框选矩形内的普通拉杆（自由拉杆 is_side_rod 不参与框选）
+                    lagan_items_in_rect = []
+                    try:
+                        for it in self.graphics_scene.items():
+                            if (
+                                    type(it).__name__ == "ClickableCircleItem"
+                                    and getattr(it, "is_lagan", False)
+                                    and not getattr(it, "is_side_rod", False)
+                            ):
+                                c = it.mapToScene(it.rect().center())
+                                if rect.contains(QPointF(float(c.x()), float(c.y()))):
+                                    lagan_items_in_rect.append(it)
+                    except Exception as e:
+                        print(f"框选收集普通拉杆失败: {e}")
+
                     # 根据是否按下 Ctrl 键决定框选行为：
                     # - 未按 Ctrl：使用矩形内元素覆盖当前选中集（原有行为）；
                     # - 按住 Ctrl：仅对矩形内“已选中”的元素执行取消选中（只取消，不新增）。
@@ -42027,6 +42140,10 @@ class TubeLayoutEditor(QMainWindow):
                                     and self.selected_centers
                             ):
                                 self.selected_centers = []
+
+                        # 框选中的普通拉杆复用单击选中态（不叠 marker，避免盖住金边）
+                        for rod in lagan_items_in_rect:
+                            self._select_lagan_item(rod)
                     else:
                         # Ctrl + 框选：仅取消（矩形内已选则取消；未选不做任何事）
                         if not hasattr(self, "selected_centers"):
@@ -42046,6 +42163,11 @@ class TubeLayoutEditor(QMainWindow):
 
                         # 回写最终选中集合
                         self.selected_centers = current_labels
+
+                        # Ctrl + 框选：矩形内已选中的普通拉杆一并取消
+                        for rod in lagan_items_in_rect:
+                            if getattr(rod, "is_selected", False):
+                                self._deselect_lagan_item(rod)
                     return True
 
             elif event.type() == QEvent.KeyPress:
