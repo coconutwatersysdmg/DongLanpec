@@ -33929,13 +33929,22 @@ class TubeLayoutEditor(QMainWindow):
         hilite_brush_color = QColor(173, 216, 230)  # 你的淡蓝高亮
 
         # 先清除可能存在的淡蓝高亮 marker（避免视觉叠层）
+        # 拉杆选中高亮与此色相同：只删 data(0)=="marker" 的图元，
+        # 其余（普通拉杆/自由拉杆/换热管）仅恢复原画刷，绝不误删。
         for it in list(self.graphics_scene.items()):
             if (
                     isinstance(it, QGraphicsEllipseItem)
                     and it.brush().color() == hilite_brush_color
             ):
                 try:
-                    self.graphics_scene.removeItem(it)
+                    if it.data(0) == "marker":
+                        self.graphics_scene.removeItem(it)
+                    elif getattr(it, "original_brush", None) is not None:
+                        it.setBrush(it.original_brush)
+                        it.update()
+                    else:
+                        it.setBrush(QBrush(Qt.NoBrush))
+                        it.update()
                 except Exception:
                     pass
 
@@ -36659,7 +36668,12 @@ class TubeLayoutEditor(QMainWindow):
                             isinstance(item, QGraphicsEllipseItem)
                             and item.brush().color() == target_color
                     ):
-                        self.graphics_scene.removeItem(item)
+                        # 只删真正的选中 marker；拉杆选中高亮同色，不能误删图元
+                        if item.data(0) == "marker":
+                            self.graphics_scene.removeItem(item)
+                        elif getattr(item, "original_brush", None) is not None:
+                            item.setBrush(item.original_brush)
+                            item.update()
             except Exception as e:
                 print(f"擦除淡蓝色圆心失败: {e}，坐标: ({row_label}, {col_label})")
                 continue
@@ -36929,7 +36943,12 @@ class TubeLayoutEditor(QMainWindow):
                             isinstance(item, QGraphicsEllipseItem)
                             and item.brush().color() == target_color
                     ):
-                        self.graphics_scene.removeItem(item)
+                        # 只删真正的选中 marker；拉杆选中高亮同色，不能误删图元
+                        if item.data(0) == "marker":
+                            self.graphics_scene.removeItem(item)
+                        elif getattr(item, "original_brush", None) is not None:
+                            item.setBrush(item.original_brush)
+                            item.update()
             except Exception as e:
                 print(f"擦除淡蓝色圆心失败: {e}，坐标: ({row_label}, {col_label})")
                 continue
