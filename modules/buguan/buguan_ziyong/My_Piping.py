@@ -5620,7 +5620,14 @@ class TubeLayoutEditor(QMainWindow):
                                     if has_buguan_component_records:
                                         self._user_override_tube_center_distance = True
                                     else:
-                                        self._user_override_tube_center_distance = False
+                                        # 无布管元件记录时，按“保存的 S 是否偏离 (do, 排列方式) 推荐值”
+                                        # 恢复手动覆盖标记：手改过 S 的项目重开后仍保留，切排列方式不再被冲掉。
+                                        try:
+                                            self._user_override_tube_center_distance = (
+                                                self._is_center_distance_manually_overridden()
+                                            )
+                                        except Exception:
+                                            self._user_override_tube_center_distance = False
                                     if has_buguan_component_records or (
                                             not should_calculate_dl and DL is not None
                                     ):
@@ -11919,6 +11926,34 @@ class TubeLayoutEditor(QMainWindow):
 
         return None
 
+    def _is_center_distance_manually_overridden(self):
+        """加载阶段判断当前表格中的中心距 S 是否被用户手动改过。
+
+        口径：把表格里保存的 S 与当前 (换热管外径 do, 排列方式) 的推荐值比较。
+        不一致视为手动覆盖（重开项目后继续保留，直到用户改动 do 才按推荐表刷新）；
+        一致或无法取值时不视为手动覆盖。
+        """
+        try:
+            cur_s = None
+            for r in range(self.param_table.rowCount()):
+                name_item = self.param_table.item(r, 1)
+                if not name_item or name_item.text().strip() != "换热管中心距 S":
+                    continue
+                w = self.param_table.cellWidget(r, 2)
+                if isinstance(w, QComboBox):
+                    s_text = w.currentText().strip()
+                else:
+                    it = self.param_table.item(r, 2)
+                    s_text = it.text().strip() if it else ""
+                cur_s = float(s_text)
+                break
+            default_s = self._get_default_tube_center_distance_S()
+            if cur_s is None or default_s is None:
+                return False
+            return abs(cur_s - float(default_s)) > 1e-6
+        except Exception:
+            return False
+
     def _get_slipway_material_grade(self):
         """从产品设计活动表_元件附加参数表读取当前产品滑道材料牌号。"""
         product_id = getattr(self, "productID", None)
@@ -15170,7 +15205,9 @@ class TubeLayoutEditor(QMainWindow):
                     "管箱内直径 Dit",
                 ):
                     self._suppress_open_s_dl_autoupdate = False
-                if param_name in ("换热管外径 do", "换热管排列方式"):
+                if param_name == "换热管外径 do":
+                    # 只有换热管外径变化才重新按推荐表刷新中心距 S；
+                    # 排列方式变化必须保留用户手动输入的 S，不清标记。
                     self._user_override_tube_center_distance = False
                 if param_name in (
                     "换热管外径 do",
@@ -18549,15 +18586,12 @@ class TubeLayoutEditor(QMainWindow):
             self.update_partition_plate_center_distance()
             self.update_divider_position_and_size()
         elif param_name == "换热管排列方式":
-            # 排列方式变化：推荐 S 需要随之刷新，且用户对 S 的手动覆盖应失效
+            # 排列方式变化：保留用户手动输入的中心距 S（不清 S 覆盖标记、不调
+            # update_tube_center_distance）；只有换热管外径 do 变化才允许刷新 S。
+            # DL 与打开阶段抑制的联动按原逻辑保留。
             try:
                 self._suppress_open_s_dl_autoupdate = False
-                self._user_override_tube_center_distance = False
                 self._user_override_tube_layout_circle_dl = False
-            except Exception:
-                pass
-            try:
-                self.update_tube_center_distance()
             except Exception:
                 pass
         elif param_name == "换热管中心距 S":
@@ -18621,16 +18655,9 @@ class TubeLayoutEditor(QMainWindow):
                     self.update_total_lagan_count()
             except Exception as e:
                 print(f"[on_combobox_changed] 刷新拉杆标准摘要失败: {e}")
-        elif param_name == "换热管排列方式":
-            # 获取当前选中的值
-            do_widget = self.param_table.cellWidget(row, 2)
-            if isinstance(do_widget, QComboBox):
-                selected_value = do_widget.currentText()
-
-            self.update_baffle_diameter()
-            self.update_tube_center_distance()
-            # self.update_lagan()
-            self.update_partition_plate_center_distance()
+        # 说明：此处原有的第二个 `elif param_name == "换热管排列方式"` 分支永远不可达
+        # （上方同名 elif 已先命中），且其中会清 S 覆盖标记并重算 S，与“手动改过的中心距
+        # 不随排列方式变化”的要求冲突，已移除。
         elif param_name == "管程程数":
             # 管程程数变化：此处的 value 可能来自不同回调，有时会是“参数名”而非选中值。
             # 统一从该行下拉框读取当前选中值，避免图不刷新。

@@ -38,13 +38,12 @@ def default_baffle_placement(baffle_type=None):
     return "参照管中心连线"
 
 
-def select_flat_plate_up_normal(point1, point2):
-    """平板形防冲板“参照管顶部连线”的外移法向（与源程序一致：固定屏幕上方）。
+def select_flat_plate_outward_normal(point1, point2):
+    """平板形防冲板“参照管顶部连线”的外移法向：始终朝布管区以外。
 
-    源程序做法：取两个候选法向中 y 分量更小的一个（Qt 坐标系 y 越小越上），
-    不随参照管位于上/下半圆而镜像——下半圆时防冲板同样向屏幕上方平移。
-
-    原实现对下半圆做了“背离圆心”镜像，与源程序不符，已回退。
+    以两参照管连线中点为基点，比较两条候选法向与“圆心→中点”径向的
+    点积，取背离圆心（使防冲板落在管束外、靠近壳体一侧）的一侧。
+    连线通过圆心时径向外无意义，退回屏幕上方（y 分量更小）一侧。
     """
     p1x, p1y = float(point1[0]), float(point1[1])
     p2x, p2y = float(point2[0]), float(point2[1])
@@ -57,10 +56,24 @@ def select_flat_plate_up_normal(point1, point2):
     # 候选法向量：(-uy, ux) 与其反向 (uy, -ux)
     n1x, n1y = -uy, ux
     n2x, n2y = uy, -ux
-    # 选择更“向上”(y 分量更小)的方向
-    if n1y <= n2y:
-        return n1x, n1y
-    return n2x, n2y
+
+    mx = (p1x + p2x) / 2.0
+    my = (p1y + p2y) / 2.0
+    radial_len = math.hypot(mx, my)
+    if radial_len <= 1e-9:
+        # 连线过圆心：径向退化，沿用屏幕向上兜底
+        return (n1x, n1y) if n1y <= n2y else (n2x, n2y)
+
+    score1 = n1x * mx + n1y * my
+    score2 = n2x * mx + n2y * my
+    if abs(score1 - score2) <= 1e-9 * max(1.0, radial_len):
+        # 径向分量几乎为零：同样退回屏幕向上
+        return (n1x, n1y) if n1y <= n2y else (n2x, n2y)
+    return (n1x, n1y) if score1 > score2 else (n2x, n2y)
+
+
+# 兼容旧调用名；语义已改为“朝布管区外”，不再固定向上
+select_flat_plate_up_normal = select_flat_plate_outward_normal
 
 
 def _get_clickable_rect_item():
@@ -1507,7 +1520,7 @@ def build_impingement_plate(
 
         # 按“放置位置”规则重算平板形防冲板的绘制端点
         # Ⅰ 参照管中心连线：长度 = 两参照管中心连线长度 - 1*do，线段位于两参照管之间
-        # Ⅱ 参照管顶部连线：长度 = 两参照管中心连线长度，线段整体上移 do/2（与源程序一致）
+        # Ⅱ 参照管顶部连线：长度 = 两参照管中心连线长度，线段沿法向整体外移到布管区以外
         placement_mode = str(
             baffle_placement or default_baffle_placement("平板形")
         ).strip()
@@ -1586,29 +1599,26 @@ def build_impingement_plate(
         draw_p2 = (p2x, p2y)
 
         if "顶部" in placement_mode:
-            # 与参照管中心连线平行，并沿法向整体平移到屏幕上方（照搬源程序，不随上/下半圆镜像）
+            # 与参照管中心连线平行，沿法向整体外移到管束外侧（上半圆向上、下半圆向下）
             r_tube = (do_value / 2.0) if isinstance(do_value, (int, float)) and do_value > 0 else 0.0
-            # 平板形防冲板的“厚度”会影响与换热管的重合：需要保证线段整体在两管外切圆之上
+            # 平板形防冲板的“厚度”会影响与换热管的重合：线段需离开两管外切圆
             thk_plate = 0.0
             try:
                 thk_plate = float(baffle_thickness) if baffle_thickness not in (None, "") else 0.0
             except Exception:
                 thk_plate = 0.0
             margin = 0.5  # mm，少量安全余量，避免视觉重叠/浮点误差
-            # 法向固定取“向上”（y 分量更小）的一侧，与源程序一致
-            nx, ny = select_flat_plate_up_normal((p1x, p1y), (p2x, p2y))
-            # 计算最小平移量：确保新线段在两管“上方”（Qt 坐标系 y 越小越上）
-            required_y_up = r_tube + (thk_plate / 2.0) + margin
+            # 法向取背离圆心的一侧，保证防冲板落在布管区以外
+            nx, ny = select_flat_plate_outward_normal((p1x, p1y), (p2x, p2y))
+            required_gap = r_tube + (thk_plate / 2.0) + margin
             shift = r_tube  # 保留原逻辑基准（至少 do/2）
             try:
-                if ny < -1e-6:
-                    # ny 为负表示确实向上。保证 ny*shift <= -required_y_up
-                    shift = max(shift, required_y_up / (-ny))
+                if abs(ny) > 1e-6:
+                    # 法向带 y 分量：维持原有按垂直间隙换算平移量的规则，上下半圆对称
+                    shift = max(shift, required_gap / abs(ny))
                 else:
-                    # 极端情况：法向几乎不带 y 分量（例如两管近似竖直连线）
-                    # 直接按“向上”移动 required_y_up
-                    nx, ny = 0.0, -1.0
-                    shift = max(shift, required_y_up)
+                    # 竖直连线：沿外移法向（水平）平移，不再强制改成向上
+                    shift = max(shift, required_gap)
             except Exception:
                 pass
 
