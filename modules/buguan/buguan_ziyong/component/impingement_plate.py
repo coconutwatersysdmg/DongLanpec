@@ -1237,11 +1237,22 @@ def on_dangban_click(self):
                 if AB_length > 0:
                     # 计算防冲板参数
                     angle_rad = math.radians(baffle_angle)
-                    fix_dy_plus_1 = int(tube_pitch) + 1
-                    fix_tube_half_plus_6_plus_1 = (
-                            int(tube_outer_diameter / 2 + 6) + 1
-                    )
-                    baffle_height = max(fix_dy_plus_1, fix_tube_half_plus_6_plus_1)
+                    # V5.0 注4（20261218增加）：圆弧形防冲板水平段内表面距参照管顶部连线的
+                    # 距离 A = 孔桥宽度 = 换热管中心距 S - 换热管外径 do。
+                    # 旧公式 max(int(S)+1, int(do/2+6)+1) 已废弃（与需求不符）。
+                    try:
+                        baffle_height = float(tube_pitch) - float(tube_outer_diameter)
+                    except (TypeError, ValueError):
+                        baffle_height = 0.0
+                    if baffle_height <= 0:
+                        QMessageBox.warning(
+                            self,
+                            "参数异常",
+                            f"换热管中心距({tube_pitch})应大于换热管外径({tube_outer_diameter})，\n"
+                            f"孔桥宽度(S-do)不为正，无法绘制圆弧形防冲板。",
+                        )
+                        self.clear_selection_highlight()
+                        return
                     top_length = AB_length - 2 * (
                             baffle_height / math.tan(angle_rad)
                     )
@@ -2014,9 +2025,23 @@ def build_impingement_plate(
         # 计算防冲板参数
         print(f"[防冲板] 计算防冲板参数...")
         angle_rad = math.radians(baffle_angle)
-        fix_dy_plus_1 = int(tube_pitch) + 1
-        fix_tube_half_plus_6_plus_1 = int(tube_outer_diameter / 2 + 6) + 1
-        baffle_height = max(fix_dy_plus_1, fix_tube_half_plus_6_plus_1)
+        # V5.0 注4（20261218增加）：圆弧形防冲板水平段内表面距参照管顶部连线的
+        # 距离 A = 孔桥宽度 = 换热管中心距 S - 换热管外径 do。
+        # 旧公式 max(int(S)+1, int(do/2+6)+1) 已废弃（与需求不符）。
+        try:
+            baffle_height = float(tube_pitch) - float(tube_outer_diameter)
+        except (TypeError, ValueError):
+            baffle_height = 0.0
+        if baffle_height <= 0:
+            print(f"❌ 孔桥宽度(S-do)={baffle_height} 非正，跳过圆弧形防冲板绘制")
+            QMessageBox.warning(
+                self,
+                "参数异常",
+                f"换热管中心距({tube_pitch})应大于换热管外径({tube_outer_diameter})，\n"
+                f"孔桥宽度(S-do)不为正，无法绘制圆弧形防冲板。",
+            )
+            self.clear_selection_highlight()
+            return
         incline_length = baffle_height / math.sin(angle_rad)
         top_length = AB_length - 2 * (baffle_height / math.tan(angle_rad))
         print(
