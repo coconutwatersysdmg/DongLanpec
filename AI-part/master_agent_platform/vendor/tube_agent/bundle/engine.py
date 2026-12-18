@@ -24,6 +24,16 @@ HE_TYPE_BY_PRODUCT = {
     "AES": "0", "BES": "0",
 }
 
+# 未登记型式（BFU 等）统一按 AES 的几何规则适配；只用于几何引擎入参，
+# 不改写产品身份、原文证据和保存的产品型式。
+DEFAULT_PRODUCT_FORM = "AES"
+
+
+def canonical_layout_form(product_type: str | None) -> str:
+    """把产品型式归一到已登记几何规则；未登记的一律用默认 AES。"""
+    form = str(product_type or "").strip().upper()
+    return form if form in HE_TYPE_BY_PRODUCT else DEFAULT_PRODUCT_FORM
+
 # HE3DTB.dll 对缺失键不健壮（会抛 NullReferenceException），因此这里放一份与
 # 元件库.布管参数默认表_U型管 一致的兜底入参；公称直径必须由条件输入提供。
 FALLBACK_INPUT = {
@@ -101,7 +111,11 @@ def build_input(parameters: dict, product_type: str, defaults: dict | None = Non
     payload["LB_IsRangeCenter"] = LB_VALUE_MAP["换热管布置方式"].get(
         _text(parameters, "换热管布置方式", "跨中"), "1"
     )
-    payload["LB_HEType"] = HE_TYPE_BY_PRODUCT.get((product_type or "").strip().upper(), "2")
+    source_form = str(product_type or "").strip().upper()
+    layout_form = canonical_layout_form(source_form)
+    payload["LB_HEType"] = HE_TYPE_BY_PRODUCT[layout_form]
+    if layout_form != source_form and notes is not None:
+        notes.append(f"产品型式 {source_form or '未识别'} 未登记几何规则，按默认型式 {layout_form} 适配；原产品型式保持不变")
     payload["LB_ClapboardType"] = clapboard_type(parameters)
     payload["LB_TieRodD"] = tie_rod_diameter(parameters)
     payload["LB_TotalTubesCountNeed"] = "10000"  # 正式程序固定传 10000

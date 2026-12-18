@@ -126,7 +126,9 @@ class Orchestrator:
                     cur.execute("SELECT * FROM 材料库.元件附加参数表 WHERE 模板ID=%s ORDER BY 元件ID,元件附加参数ID", (identity,))
                     parameters.extend(cur.fetchall())
                 supported = self.layout_forms()
-                tube_table = {"2": "布管参数默认表_u型管", "0": "布管参数默认表_浮头式"}.get(supported.get(form))
+                default_form = self.default_layout_form()
+                layout_form = form if form in supported else default_form
+                tube_table = {"2": "布管参数默认表_u型管", "0": "布管参数默认表_浮头式"}.get(supported.get(layout_form))
                 if tube_table:
                     cur.execute("SELECT 参数名,参数值,单位 FROM 元件库.`" + tube_table + "` ORDER BY 布管参数ID")
                     tube_defaults = cur.fetchall()
@@ -138,17 +140,29 @@ class Orchestrator:
         return dict(element_names=names, template_candidates=templates,
             element_template=elements, parameter_template=parameters, tube_defaults=tube_defaults,
             product_form=form, product_type=product_type, product_definitions=definitions,
-            condition_requirements=requirements, layout_supported=form in self.layout_forms(),
+            condition_requirements=requirements, layout_supported=bool(layout_form),
+            layout_form=layout_form, layout_form_fallback=bool(form and layout_form != form),
             snapshot_sha256=digest(receipt), predefined_config_name="默认", predefined_config=predefined,
             predesign_policy="可按所选预定义配置、规范和确定规则形成预设计值；必须保留依据，后续由计算校核。")
 
     @staticmethod
-    def layout_forms():
+    def _engine_constant(name, default=None):
         source = BASE / "vendor" / "tube_agent" / "bundle" / "engine.py"
         for node in ast.parse(source.read_text(encoding="utf-8")).body:
-            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "HE_TYPE_BY_PRODUCT" for t in node.targets):
-                return ast.literal_eval(node.value)
-        return {}
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+                try:
+                    return ast.literal_eval(node.value)
+                except (ValueError, SyntaxError):
+                    return default
+        return default
+
+    @staticmethod
+    def layout_forms():
+        return Orchestrator._engine_constant("HE_TYPE_BY_PRODUCT", {})
+
+    @staticmethod
+    def default_layout_form():
+        return Orchestrator._engine_constant("DEFAULT_PRODUCT_FORM", "AES")
 
     @staticmethod
     def capability_status():
@@ -270,9 +284,16 @@ class Orchestrator:
             except Exception as exc:
                 data["capabilities"].append(dict(code="ADAPTER_FAILED", scope="capability", module=name,
                                                 message=str(exc), blocking_final_release=True))
+        layout_form = foundation.get("layout_form") or form
+        if foundation.get("layout_form_fallback"):
+            # 几何按默认型式适配，但产品型式、原文页和字段依据仍保留原识别值。
+            data["capabilities"].append(dict(code="LAYOUT_FORM_FALLBACK", scope="capability", module="tube_bundle",
+                message=f"产品型式 {form} 未登记几何规则，几何按默认型式 {layout_form} 适配；原产品型式与依据保持不变。",
+                blocking_final_release=False))
         if tube_parameters and foundation["layout_supported"]:
             try:
-                data["tube_bundle"] = self.task(dict(agent="tube_bundle", form=form, parameters=tube_parameters), identity)
+                data["tube_bundle"] = self.task(dict(agent="tube_bundle", form=layout_form, source_form=form,
+                                                     parameters=tube_parameters), identity)
             except Cancelled:
                 raise
             except Exception as exc:
@@ -282,7 +303,7 @@ class Orchestrator:
             data["deferred_steps"].append(dict(module="tube_bundle", reason="等待前序参数准备和审核，先继续其它任务。"))
             if not foundation["layout_supported"]:
                 data["capabilities"].append(dict(code="LAYOUT_NOT_REGISTERED", scope="capability", module="tube_bundle",
-                    message="当前几何引擎尚未登记该型式，未替换成其它产品型式。", blocking_final_release=True))
+                    message="当前几何引擎没有可用默认型式，几何结果暂缓；未替换原产品型式。", blocking_final_release=True))
         self.log(label + "：Agent loop 复查来源、适用默认值与字段规则")
         review = ReviewLoop(self.check).run(data, source_recheck=lambda gaps: self._recheck(data, gaps, identity), trigger="generation")
         data["capabilities"].extend(review["capabilities"])

@@ -71,13 +71,15 @@ def run(request):
             original_page_start=request.get("original_page_start", 1))
     if agent == "tube_bundle":
         sys.path.insert(0, str(BASE / "vendor" / "tube_agent"))
-        from bundle.engine import compute, check_geometry, HE_TYPE_BY_PRODUCT
-        if request.get("form") not in HE_TYPE_BY_PRODUCT:
-            raise ValueError("几何引擎未登记该产品型式，拒绝使用默认型式替代。")
+        from bundle.engine import compute, check_geometry, canonical_layout_form
+        source_form = str(request.get("form") or "").strip().upper()
+        layout_form = canonical_layout_form(source_form)
         parameters = request["parameters"]
-        result = compute(parameters, request["form"], request.get("defaults"))
+        result = compute(parameters, layout_form, request.get("defaults"))
         return dict(layout=asdict(result), summary=result.summary,
                     issues=check_geometry(parameters, result),
+                    source_form=source_form, layout_form=layout_form,
+                    form_fallback=layout_form != source_form,
                     limitations="仅布管几何；管板、管-板连接及轴向设计须另行验证。")
     raise ValueError("未知后台适配器：" + str(agent))
 
