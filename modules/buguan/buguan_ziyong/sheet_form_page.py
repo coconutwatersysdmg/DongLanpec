@@ -1586,7 +1586,7 @@ class SheetFormPage(QWidget):
                         third_item.setFlags(third_item.flags() & ~Qt.ItemIsEditable)
                         self.sheet_form_param_table.setItem(last_row, 2, third_item)
                         note_label = QLabel(
-                            "注：x的默认取值为：\n1.当δ≤12mm时，x=1.0；\n2.当δ>12mm时，x=0.75；"
+                            "注：x的默认取值为：\n1.当δ≤12mm时，x=1.0；\n2.当δ>12mm时，x=0.7；"
                         )
                         note_label.setWordWrap(True)
                         note_label.setStyleSheet("color: #555555; font-size: 20px;")

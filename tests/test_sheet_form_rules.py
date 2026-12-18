@@ -152,6 +152,49 @@ class SheetFormRulesTests(unittest.TestCase):
                 self.assertEqual(current["管板类型"], "e_f")
                 self.assertEqual(current["R1"], expected)
 
+    def test_x_default_note_uses_0_7_for_thick_plates(self):
+        """e_b/e_c/f_b/f_c 节点下方 x 默认值注释：δ>12mm 时为 0.7（需求附件旧值 0.75 已弃用）。"""
+        from PyQt5.QtWidgets import QLabel
+
+        self.parent.heat_exchanger = "AEM"
+        self.page = forms.SheetFormPage(self.parent)
+        forms.get_plate_form_params.return_value = {
+            "R1": "2", "d1": "6", "d2": "3", "b": "2", "p": "2", "R2": "5",
+            "d3": "3", "α": "45", "e": "0", "K": "x",
+        }
+
+        # 找到 e 型节点里带 x 默认值注释的节点并点击
+        e_images = self.page.sheet_form_current_images
+        self.assertTrue(e_images, "AEM 应展示 e 型节点图片")
+        clicked = False
+        for idx, img in enumerate(e_images):
+            if os.path.splitext(os.path.basename(img))[0] in ("e_b", "e_c"):
+                # _clear_param_layout 会清掉旧 QLabel，重新读取即可
+                self.page._clear_param_layout()
+                self.page._handle_image_click(None, idx)
+                clicked = True
+                break
+        self.assertTrue(clicked, "e 型节点中应有 e_b 或 e_c")
+
+        layout = self.page.sheet_form_param_layout
+        notes = []
+        for i in range(layout.count()):
+            w = layout.itemAt(i).widget()
+            if isinstance(w, QLabel) and "x的默认取值" in w.text():
+                notes.append(w.text())
+        self.assertEqual(len(notes), 1, "应恰好有一条 x 默认值注释")
+        self.assertIn("x=0.7", notes[0])
+        self.assertNotIn("x=0.75", notes[0])
+        self.assertIn("x=1.0", notes[0])
+
+    def test_x_default_note_source_has_no_stale_0_75(self):
+        """源码里不再残留旧的 x=0.75 注释文案。"""
+        import inspect
+
+        src = inspect.getsource(forms)
+        self.assertNotIn("x=0.75", src)
+        self.assertIn("x=0.7", src)
+
 
 if __name__ == "__main__":
     unittest.main()
