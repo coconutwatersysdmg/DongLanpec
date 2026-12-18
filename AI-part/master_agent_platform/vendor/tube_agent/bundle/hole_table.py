@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from PyQt5.QtCore import QEvent, Qt, pyqtSignal
-from PyQt5.QtGui import QBrush, QColor
+from PyQt5.QtGui import QBrush, QColor, QFont
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -47,31 +47,41 @@ class HoleDistributionTable(QWidget):
         root.setSpacing(6)
 
         title = QLabel("管孔数量分布")
+        title.setFont(QFont("Arial", 12, QFont.Bold))
         title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("font-weight:600; font-size:10.5pt; color:#1f2329;")
+        title.setStyleSheet("color:#1f2329;")
         root.addWidget(title)
 
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(6)
+        top.setSpacing(12)
+        top.addStretch()
         self.total_label = QLabel("总管孔数量: 0")
-        self.total_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.total_label.setStyleSheet("font-weight:600; color:#1f2329;")
-        top.addWidget(self.total_label, 1)
+        self.total_label.setFont(QFont("Arial", 10, QFont.Bold))
+        self.total_label.setAlignment(Qt.AlignCenter)
+        self.total_label.setStyleSheet("color:#1f2329;")
+        top.addWidget(self.total_label)
         self.arrange_button = QPushButton("按行")
         self.arrange_button.setCursor(Qt.PointingHandCursor)
-        self.arrange_button.setFixedSize(66, 26)
+        self.arrange_button.setFont(QFont("Microsoft YaHei", 9))
+        self.arrange_button.setFixedSize(100, 32)
         self.arrange_button.setStyleSheet(
-            "QPushButton{background:#ffffff;border:1px solid #dcdfe6;border-radius:6px;"
-            "padding:0;font-size:9pt;color:#333;}"
-            "QPushButton:hover{background:#f2f6fd;border-color:#c9dbfb;}"
+            "QPushButton{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 #5B9BD5,stop:1 #41719C);color:white;border:1px solid #3A6A8C;"
+            "border-radius:6px;font-size:9pt;}"
+            "QPushButton:hover{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 #6BA8E0,stop:1 #4E85B5);}"
+            "QPushButton:pressed{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "stop:0 #41719C,stop:1 #2E4F6B);}"
         )
         self.arrange_button.clicked.connect(self.toggle_arrangement)
         top.addWidget(self.arrange_button)
+        top.addStretch()
         root.addLayout(top)
 
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(HEADERS_BY_ROW)
+        self._apply_header_tooltips()
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -80,10 +90,10 @@ class HoleDistributionTable(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setDefaultSectionSize(24)
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
-        header.setMinimumSectionSize(46)
+        # 原程序 resizeEvent 最终态：三列统一 Stretch，表头完整文字由 tooltip 补齐。
+        header.setSectionResizeMode(QHeaderView.Stretch)
+        header.setStretchLastSection(True)
+        header.setMinimumSectionSize(60)
         # 选中行用正式程序的淡蓝底 + 深色字，避免系统蓝色高亮盖掉整行标识
         self.table.setStyleSheet(
             "QTableWidget::item:selected{background:#add8e6;color:#1f2329;}"
@@ -98,6 +108,14 @@ class HoleDistributionTable(QWidget):
         self.selected_label.setAlignment(Qt.AlignCenter)
         self.selected_label.setStyleSheet("color:#2458b8; font-weight:600;")
         root.addWidget(self.selected_label)
+
+    def _apply_header_tooltips(self) -> None:
+        """照搬原程序 update_hole_distribution_headers：表头文字同时挂 tooltip。"""
+        header = self.table.horizontalHeader()
+        for index, text in enumerate(HEADERS_BY_ROW if self.by_row else HEADERS_BY_COL):
+            item = self.table.horizontalHeaderItem(index)
+            if item is not None:
+                item.setToolTip(text)
 
     # ---------- 数据 ----------
     def set_data(self, rows: list[list[tuple[float, float]]],
@@ -144,6 +162,7 @@ class HoleDistributionTable(QWidget):
         self.arrange_button.setText("按行" if self.by_row else "按列")
         headers = HEADERS_BY_ROW if self.by_row else HEADERS_BY_COL
         self.table.setHorizontalHeaderLabels(headers)
+        self._apply_header_tooltips()
         self.arrangement_changed.emit(self.by_row)
 
     # ---------- 选择 ----------

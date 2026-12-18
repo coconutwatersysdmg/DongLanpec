@@ -63,6 +63,20 @@ TUBE_ARRANGEMENT_CANONICAL = {
     "正方形排列（90°）": "正方形",
     "转角正方形排列（45°）": "转角正方形",
 }
+# 老版本保存过的短文案（含截图里的「转角 (45°)」）统一还原成正式程序全名，
+# 避免继续以缩写展示或按缩写查不到中心距推荐表。
+_TUBE_ARRANGEMENT_LEGACY = {
+    "正三角形(30°)": "正三角形排列（30°）",
+    "正三角形排列(30°)": "正三角形排列（30°）",
+    "转角正三角形(60°)": "转角正三角形排列（60°）",
+    "转角正三角形排列(60°)": "转角正三角形排列（60°）",
+    "正方形(90°)": "正方形排列（90°）",
+    "正方形排列(90°)": "正方形排列（90°）",
+    "转角(45°)": "转角正方形排列（45°）",
+    "转角 (45°)": "转角正方形排列（45°）",
+    "转角正方形(45°)": "转角正方形排列（45°）",
+    "转角正方形排列(45°)": "转角正方形排列（45°）",
+}
 # 拉杆直径下拉：正式程序没有 22、24 这两档
 TIE_ROD_DIAMETERS = ("10", "12", "14", "16", "19", "20", "25", "27", "30", "32", "35", "38", "45", "50", "55", "57")
 
@@ -199,6 +213,7 @@ LB_VALUE_MAP: dict[str, dict[str, str]] = {
 def normalize_tube_arrangement(value) -> str:
     """库里的规范名/旧值 → 下拉框显示文案（正式程序 _normalize_tube_arrangement_name 的反向）。"""
     text = str(value or "").strip()
+    text = _TUBE_ARRANGEMENT_LEGACY.get(text, text)
     if not text or text in TUBE_ARRANGEMENT_OPTIONS:
         return text
     canon = TUBE_ARRANGEMENT_CANONICAL.get(text, text)
@@ -211,6 +226,7 @@ def normalize_tube_arrangement(value) -> str:
 def canonical_tube_arrangement(value) -> str:
     """下拉文案/旧值 → 存库用的规范名（正式程序就是这么存：正三角形/转角正三角形…）。"""
     text = str(value or "").strip()
+    text = _TUBE_ARRANGEMENT_LEGACY.get(text, text)
     return TUBE_ARRANGEMENT_CANONICAL.get(text, text)
 
 

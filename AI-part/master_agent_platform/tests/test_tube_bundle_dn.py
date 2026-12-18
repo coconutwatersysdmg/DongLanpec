@@ -15,8 +15,9 @@ sys.path[:0] = [
 
 from evidence_runtime import with_condition_input_dn
 from bundle.engine import LayoutError, LayoutResult, build_input
+from bundle.hole_table import HoleDistributionTable
 from bundle.page import TubeLayoutPage
-from bundle.params import PARAM_ORDER
+from bundle.params import PARAM_ORDER, canonical_tube_arrangement, normalize_tube_arrangement
 from platform_core.ui_theme import scale_legacy_page
 from session import DesignSession
 from window import apply_extracted_parameters
@@ -80,6 +81,20 @@ class TubeBundleDnTests(unittest.TestCase):
         ]}}
 
         self.assertEqual(with_condition_input_dn(upstream, data), upstream)
+
+    def test_hole_table_headers_follow_source_program(self):
+        table = HoleDistributionTable()
+        self.assertEqual(table.table.horizontalHeaderItem(0).text(), "至水平中心线行号")
+        self.assertEqual(table.table.horizontalHeaderItem(0).toolTip(), "至水平中心线行号")
+        self.assertEqual((table.arrange_button.width(), table.arrange_button.height()), (100, 32))
+        table.toggle_arrangement()
+        self.assertEqual(table.table.horizontalHeaderItem(0).text(), "至竖直中心线列号")
+        self.assertEqual(table.table.horizontalHeaderItem(2).toolTip(), "管孔数量(右)")
+
+    def test_legacy_short_arrangement_uses_full_source_program_label(self):
+        self.assertEqual(normalize_tube_arrangement("转角 (45°)"), "转角正方形排列（45°）")
+        self.assertEqual(normalize_tube_arrangement("正方形(90°)"), "正方形排列（90°）")
+        self.assertEqual(canonical_tube_arrangement("转角 (45°)"), "转角正方形")
 
     def test_missing_dn_does_not_fall_back_to_session_or_engine_defaults(self):
         session = DesignSession(None, {"产品ID": "P1"}, {}, None)

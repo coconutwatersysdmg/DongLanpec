@@ -1054,6 +1054,9 @@ class TubeLayoutPage(QWidget):
                 index = combo.count() - 1
             if index >= 0:
                 combo.setCurrentIndex(index)
+            if name == "换热管排列方式":
+                # 窄列里下拉文字可能显示不全，悬停仍能看到正式程序全名。
+                combo.setToolTip(display)
             combo.setEnabled(not readonly)
             combo.activated.connect(lambda _i, n=name, c=combo: self._commit_param(n, c.currentData()))
             return combo

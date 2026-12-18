@@ -391,16 +391,6 @@ def main():
                 self.agent = bind_source_codes(NozzleAgent(rows=canonical_nozzles(self.data)))
                 self.nozzle_table()
             elif self.module == "tube_bundle":
-                foundation = self.data.get("foundation", {})
-                layout_form = foundation.get("layout_form") or "AES"
-                if foundation.get("layout_form_fallback"):
-                    self.output.setPlainText(
-                        f"产品型式 {self.data['product'].get('产品型式', '') or '未识别'} 未登记几何规则，"
-                        f"几何按默认型式 {layout_form} 适配；原产品型式与依据保持不变。")
-                elif not foundation.get("layout_supported"):
-                    # 兼容按旧规则生成的草稿：那时未登记型式被标成不支持。
-                    self.output.setPlainText(
-                        f"当前型式按默认型式 {layout_form} 适配几何；原产品型式与依据保持不变。")
                 # Preserve the real stage controllers, geometry canvas, hole tools
                 # and undo behaviour. Only the common module shell is presented.
                 from evidence_runtime import create_window
