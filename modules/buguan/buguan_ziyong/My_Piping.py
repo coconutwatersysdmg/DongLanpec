@@ -4197,15 +4197,14 @@ class TubeLayoutEditor(QMainWindow):
         return self.tube_hole_data
 
     def get_current_tube_data(self):
-        """TODO 获取左侧参数表格的当前数据列表"""
+        """获取左侧参数表格的当前数据列表，并统一排列方式名称后落库"""
         self.tube_data = []
         row_count = self.param_table.rowCount()
-        for row in range(row_count):
-            # 获取参数名
-            name_item = self.param_table.item(row, 1)
-            t_name = name_item.text() if name_item else "N/A"
 
-            # 获取参数值，处理 QComboBox 情况
+        for row in range(row_count):
+            name_item = self.param_table.item(row, 1)
+            t_name = name_item.text().strip() if name_item else "N/A"
+
             cell_widget = self.param_table.cellWidget(row, 2)
             if isinstance(cell_widget, QComboBox):
                 t_value = cell_widget.currentText()
@@ -4213,16 +4212,23 @@ class TubeLayoutEditor(QMainWindow):
                 value_item = self.param_table.item(row, 2)
                 t_value = value_item.text() if value_item else "N/A"
 
-            # 获取单位
             unit_item = self.param_table.item(row, 3)
             t_unit = unit_item.text() if unit_item else "N/A"
 
-            data = {"参数名": t_name, "参数值": t_value, "单位": t_unit}
-            self.tube_data.append(data)
+            if t_name == "换热管排列方式":
+                t_value = _normalize_tube_arrangement_name(t_value)
+
+            self.tube_data.append({
+                "参数名": t_name,
+                "参数值": t_value,
+                "单位": t_unit,
+            })
+
         try:
             self.tube_data = self._dedupe_buguan_params(self.tube_data)
         except Exception:
             pass
+
         return self.tube_data
 
     def restore_param_table_column_widths(self):
